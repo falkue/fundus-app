@@ -29,6 +29,8 @@ from fundus import cloud, team, team_crypto as tc, team_db as tdb
 from fundus import cloud_crypto as cc
 from fundus import media_share as ms
 from fundus import photos as ph
+from fundus import i18n
+from fundus.i18n import UserError, UserLookupError
 
 
 # ---------------------------------------------------------------- helpers
@@ -84,11 +86,11 @@ def share_folder(store, folder_id: int, team_id: str | None = None, project: str
     if not team_id:
         t = tdb.team_for_project(store, project or "")
         if not t:
-            raise LookupError(f"Projekt „{project}“ wird nicht gemeinsam bearbeitet")
+            raise UserLookupError("team_media.project_not_shared", project=project)
         team_id = t["id"]
     g = ph._group(store, int(folder_id))
     if g["kind"] != "album":
-        raise ValueError("Nur Ordner lassen sich ins Team geben (keine Erhebungen).")
+        raise UserError("team_media.folders_only")
     for i in ph.subtree_ids(store, int(folder_id)):
         fg = ms.folder_gid(store, i)
         if not tdb.get_item(store, team_id, fg):
@@ -148,7 +150,7 @@ def _download(sess, team_id, gid, head, keys, peers, tmp: Path) -> tuple[Path, d
     author = team._verify_head(team_id, gid, head, peers)
     ep = int(head["epoch"])
     if ep not in keys:
-        raise team.TeamError(f"Schlüssel der Epoche {ep} fehlt")
+        raise team.TeamUserError("team_media.epoch_key_missing", ep=ep)
     enc, plain = tmp / f"{gid}.bin", tmp / f"{gid}.plain"
     sess.download(head["path"], enc)
     hdr = tc.decrypt_version(enc, plain, keys[ep], author, team=team_id, gid=gid, version=int(head["version"]), epoch=ep)
@@ -173,7 +175,7 @@ def _pull(store, sess, ident, team_id, keys, peers, out) -> None:
                     out["errors"].append({"gid": doc["_id"], "error": str(e)})
             if len(rest) == len(pending):
                 for doc in rest:
-                    out["errors"].append({"gid": doc["_id"], "error": "übergeordneter Ordner fehlt"})
+                    out["errors"].append({"gid": doc["_id"], "error": i18n.tr("team_media.parent_missing")})
                 break
             pending = rest
         folders_ = _team_folders(store, team_id)
@@ -195,7 +197,7 @@ def _apply_folder(store, sess, team_id, doc, keys, peers, tmp, out) -> bool:
     gid, head = doc["_id"], doc["head"]
     plain, hdr = _download(sess, team_id, gid, head, keys, peers, tmp)
     if hdr.get("kind") != "folder":
-        raise cc.CryptoError("Art des Eintrags passt nicht zum Register")
+        raise cc.CryptoUserError("team_media.kind_mismatch")
     e = json.loads(plain.read_text(encoding="utf-8"))
     parent = None
     if e.get("parent_gid"):
@@ -236,7 +238,7 @@ def _take_files(store, zpath: Path, sha: str) -> list[str]:
         names = [n for n in z.namelist() if n != "entry.json"]
         bad = [n for n in names if not (ms.MEMBER.fullmatch(n) and ms.MEMBER.fullmatch(n).group(1) == sha)]
         if bad:
-            raise ValueError(f"Team-Bild mit unerwarteten Dateien: {', '.join(bad[:3])}")
+            raise UserError("team_media.unexpected_files", files=', '.join(bad[:3]))
         for n in names:
             if ms.MEMBER.fullmatch(n).group(2).startswith("orig."):
                 h = hashlib.sha256()
@@ -244,9 +246,9 @@ def _take_files(store, zpath: Path, sha: str) -> list[str]:
                     for chunk in iter(lambda: f.read(1 << 22), b""):
                         h.update(chunk)
                 if h.hexdigest() != sha:
-                    raise ValueError(f"Team-Bild beschädigt: {n} passt nicht zu seinem Hash")
+                    raise UserError("team_media.damaged", name=n)
         if not any(".thumb." in n for n in names):
-            raise ValueError("Team-Bild ohne Vorschau")
+            raise UserError("team_media.no_preview")
         for n in names:
             _write_member(z, n, sha, store)
         return names
@@ -256,7 +258,7 @@ def _apply_media(store, sess, ident, team_id, doc, keys, peers, folders_, tmp, o
     gid, head = doc["_id"], doc["head"]
     plain, hdr = _download(sess, team_id, gid, head, keys, peers, tmp)
     if hdr.get("kind") != "media":
-        raise cc.CryptoError("Art des Eintrags passt nicht zum Register")
+        raise cc.CryptoUserError("team_media.kind_mismatch")
     files_zip = None
     if zipfile.is_zipfile(plain):
         files_zip = plain
@@ -266,7 +268,7 @@ def _apply_media(store, sess, ident, team_id, doc, keys, peers, folders_, tmp, o
         e = json.loads(plain.read_text(encoding="utf-8"))
     sha = str(e.get("sha") or "")
     if len(sha) != 64 or _media_gid(team_id, sha) != gid:
-        raise cc.CryptoError("Team-Bild passt nicht zu seiner Kennung")
+        raise cc.CryptoUserError("team_media.id_mismatch")
     email = peers.emails.get(head["author_uid"]) or ("du" if head["author_uid"] == ident["uid"] else "?")
     row = store.db.execute("SELECT * FROM photo WHERE sha = ? OR raw_sha = ?", (sha, sha)).fetchone()
     removed = bool(doc.get("removed"))
@@ -281,11 +283,11 @@ def _apply_media(store, sess, ident, team_id, doc, keys, peers, folders_, tmp, o
             h1 = tc.read_version_header(enc)[0]   # epoch and author are covered by the signature checked next
             ep1 = int(h1.get("epoch") or 0)
             if ep1 not in keys:
-                raise team.TeamError(f"Schlüssel der Epoche {ep1} fehlt")
+                raise team.TeamUserError("team_media.epoch_key_missing", ep=ep1)
             tc.decrypt_version(enc, files_zip, keys[ep1], peers.pub(str(h1.get("author_uid"))), team=team_id, gid=gid,
                                version=1, epoch=ep1)
             if not zipfile.is_zipfile(files_zip):
-                raise cc.CryptoError("Version 1 eines Team-Bilds enthält keine Dateien")
+                raise cc.CryptoUserError("team_media.first_version_empty")
         _take_files(store, files_zip, sha)
     here = sorted(g for g in e.get("folders") or [] if g in folders_)
     fl = [folders_[g] for g in here]

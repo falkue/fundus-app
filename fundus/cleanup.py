@@ -35,6 +35,8 @@ from datetime import datetime
 from pathlib import Path
 
 from fundus.geo import canonical_geo
+from fundus import i18n
+from fundus.i18n import UserError, UserLookupError
 from fundus.store import ITEM_KINDS, Store, ident_key, norm_url
 from fundus.units import normalise_unit
 
@@ -505,7 +507,7 @@ def merge(store: Store, j: Journal, kind: str, keep, drop) -> None:
         if a is None or b is None:
             return
         if a[0] != b[0]:
-            raise ValueError(f"{kind} {keep}/{drop}: internal and public records are never merged")
+            raise UserError("cleanup.no_mixed_merge", kind=kind, keep=keep, drop=drop)
         j.snap(kind, "id IN (?, ?)", [int(keep), int(drop)])
         if kind == "observation":
             j.snap("forecast", "actual_observation_id IN (?, ?)", [int(keep), int(drop)])
@@ -562,7 +564,7 @@ def merge(store: Store, j: Journal, kind: str, keep, drop) -> None:
         store.log("series", keep, "merge", {"merged": drop})
         store._touch("series", keep)
     else:
-        raise ValueError(f"cannot merge {kind}")
+        raise UserError("cleanup.cannot_merge", kind=kind)
     _redirect(store, kind, drop, keep, j.run)
 
 
@@ -577,7 +579,7 @@ def _delete(store: Store, j: Journal, kind: str, iid) -> None:
         store.db.execute("DELETE FROM search_index WHERE item_kind = 'series' AND item_id = ?", (iid,))
         store.db.execute("DELETE FROM series WHERE id = ?", (iid,))
     else:
-        raise ValueError(f"cannot delete {kind}")
+        raise UserError("cleanup.cannot_delete", kind=kind)
     store.log(kind, iid, "delete", {"reason": "cleanup"})
 
 
@@ -683,12 +685,12 @@ def decide(store: Store, ids, action: str, keep=None, actor: str = "portal") -> 
     """Falk's decision on findings: merge (into keep_id or `keep`) | delete (series without values) | dispute
     (contradictions: unverified ones become 'disputed') | reject ('no duplicate' – never proposed again) | later | reopen."""
     if action not in ("merge", "delete", "dispute", "reject", "later", "reopen"):
-        raise ValueError("action: merge | delete | dispute | reject | later | reopen")
+        raise UserError("cleanup.actions")
     _ensure(store)
     ids = [int(i) for i in (ids if isinstance(ids, (list, tuple)) else [ids])]
     rows = [store.db.execute("SELECT * FROM cleanup_candidate WHERE id = ?", (i,)).fetchone() for i in ids]
     if any(r is None for r in rows):
-        raise LookupError("unknown finding")
+        raise UserLookupError("cleanup.unknown_finding")
     if action in ("reject", "later", "reopen"):
         state = {"reject": "rejected", "later": "later", "reopen": "open"}[action]
         store.db.executemany("UPDATE cleanup_candidate SET state = ?, decided_at = ? WHERE id = ?", [(state, _now(), i) for i in ids])
@@ -702,7 +704,7 @@ def decide(store: Store, ids, action: str, keep=None, actor: str = "portal") -> 
             continue
         if keep is not None and len(rows) == 1:
             if str(keep) not in [str(x) for x in json.loads(r["items"])]:
-                raise ValueError("keep must be one of the group")
+                raise UserError("cleanup.keep_in_group")
             store.db.execute("UPDATE cleanup_candidate SET keep_id = ? WHERE id = ?", (str(keep), r["id"]))
             r = store.db.execute("SELECT * FROM cleanup_candidate WHERE id = ?", (r["id"],)).fetchone()
         try:
@@ -722,9 +724,9 @@ def undo(store: Store, run_id: int, actor: str = "portal") -> dict:
     _ensure(store)
     r = store.db.execute("SELECT * FROM cleanup_run WHERE id = ?", (run_id,)).fetchone()
     if r is None or r["kind"] not in ("apply", "decide"):
-        raise LookupError(f"no apply/decide run {run_id}")
+        raise UserLookupError("cleanup.no_run", run=run_id)
     if r["state"] != "done":
-        raise ValueError(f"run {run_id} is {r['state']}")
+        raise UserError("cleanup.run_state", run=run_id, state=r['state'])
     run = _start(store, "undo", actor, undo_of=run_id)
     touched: set[tuple[str, str]] = set()
     with store.batch(actor):
@@ -762,9 +764,45 @@ def candidates(store: Store, cls: str | None = None, state: str = "open", limit:
     return {"total": total, "items": [_view(store, r) for r in rows]}
 
 
+# Reasons are stored in German (cleanup_candidate.reason, also read by sessions); the portal shows them in the language
+# of the request. German catalogue texts equal the stored ones.
+_REASON_CODES = {
+    "gleicher Datenpunkt derselben Quelle (gleicher Wert, Zeitraum, Region; Formulierung enthalten)": "cleanup.reason.same_point_contained",
+    "identischer Datenpunkt derselben Quelle": "cleanup.reason.identical_point",
+    "gleicher Wert derselben Quelle, ähnliche Formulierung": "cleanup.reason.same_value_similar",
+    "dieselbe Quelle, Kennzahl, Zeitraum und Region – verschiedene Werte": "cleanup.reason.contradiction",
+    "gleiche DOI": "cleanup.reason.same_doi",
+    "gleiche URL und gleicher Titel": "cleanup.reason.same_url_title",
+    "gleicher Titel und Herausgeber, andere oder fehlende URL": "cleanup.reason.same_title_publisher",
+    "gleicher Name": "cleanup.reason.same_name",
+    "gleicher Name ohne Rechtsform": "cleanup.reason.same_name_no_legal_form",
+    "Herausgeber ohne Dokument und ohne Reihe": "cleanup.reason.orphan_publisher",
+    "gleiche Definition (Herausgeber, Name, Einheit, Region)": "cleanup.reason.same_definition",
+    "Reihe ohne Werte": "cleanup.reason.empty_series",
+    "gleicher Text derselben Quelle": "cleanup.reason.same_text",
+}
+_REASON_PATTERNS = ((re.compile(r"^Region „(.*)“ → „(.*)“$"), "cleanup.reason.region"),
+                    (re.compile(r"^Einheit „(.*)“ → „(.*)“$"), "cleanup.reason.unit"))
+_SPACE = re.compile(r"^Leerzeichen in (\S+)$")
+
+
+def reason_text(reason: str | None) -> str | None:
+    """A stored (German) reason in the language of the request; unknown reasons stay as stored."""
+    if not reason:
+        return reason
+    if reason in _REASON_CODES:
+        return i18n.tr(_REASON_CODES[reason])
+    for rx, code in _REASON_PATTERNS:
+        m = rx.match(reason)
+        if m:
+            return i18n.tr(code, old=m.group(1), new=m.group(2))
+    m = _SPACE.match(reason)
+    return i18n.tr("cleanup.reason.space", field=m.group(1)) if m else reason
+
+
 def _view(store: Store, r) -> dict:
     items = json.loads(r["items"])
-    out = {"id": r["id"], "kind": r["kind"], "class": r["class"], "reason": r["reason"], "state": r["state"],
+    out = {"id": r["id"], "kind": r["kind"], "class": r["class"], "reason": reason_text(r["reason"]), "state": r["state"],
            "keep": r["keep_id"], "action": r["action"], "affected": r["affected"], "detail": json.loads(r["detail"] or "{}"),
            "count": len(items)}
     if r["class"] != "variant":

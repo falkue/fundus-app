@@ -22,11 +22,20 @@ import re
 import urllib.error
 import urllib.request
 
-from fundus import config
+from fundus import config, i18n
+from fundus.i18n import UserError
 
 
 class Unavailable(RuntimeError):
     """No model call possible right now (switched off, server down, model capacity rule, timeout)."""
+
+
+class UnavailableUserError(i18n.CodedError, Unavailable):
+    """Unavailable with a message code (fundus.i18n): text in the request's language, else as written."""
+
+    def __init__(self, code: str, **vars):
+        self._init_coded(code, vars)
+        Unavailable.__init__(self, self.text())
 
 
 def settings() -> dict:
@@ -37,7 +46,7 @@ def require() -> dict:
     """The settings, or Unavailable when the language model is switched off."""
     s = settings()
     if not s["enabled"]:
-        raise Unavailable("language model switched off (llm_enabled = false)")
+        raise UnavailableUserError("llm.switched_off")
     return s
 
 
@@ -111,7 +120,7 @@ def _json_from_text(text: str):
     i, j = text.find("{"), text.rfind("}")
     if 0 <= i < j:
         return json.loads(text[i:j + 1])
-    raise ValueError(f"answer is not JSON: {text[:200]}")
+    raise UserError("llm.answer_not_json", text=text[:200])
 
 
 def check_schema(ans, schema: dict | None) -> None:
@@ -119,10 +128,10 @@ def check_schema(ans, schema: dict | None) -> None:
     if not schema:
         return
     if schema.get("type") == "object" and not isinstance(ans, dict):
-        raise ValueError("answer is not a JSON object")
+        raise UserError("llm.answer_not_object")
     missing = [k for k in schema.get("required") or [] if not isinstance(ans, dict) or k not in ans]
     if missing:
-        raise ValueError(f"answer lacks {', '.join(missing)}")
+        raise UserError("llm.answer_lacks", fields=', '.join(missing))
 
 
 # remembered per base URL: which response_format the server accepts ('json_schema' → 'json_object' → 'none')
@@ -171,7 +180,7 @@ def openai_chat_json(model: str, messages: list, schema: dict | None = None, max
         _format_support[base] = kind
         choice = (data.get("choices") or [{}])[0]
         if choice.get("finish_reason") == "length":
-            raise ValueError(f"answer longer than {max_tokens} tokens (model looping) – cut off")
+            raise UserError("llm.answer_too_long", max_tokens=max_tokens)
         content = (choice.get("message") or {}).get("content")
         if isinstance(content, list):      # some servers return content parts
             content = "".join(p.get("text", "") for p in content if isinstance(p, dict))

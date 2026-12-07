@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from fundus import config
+from fundus.i18n import UserError, UserPermissionError
 
 LABEL = "org.fundus.serve"
 TASK = "Fundus"
@@ -215,7 +216,7 @@ def _win_plan(action: str, t: Target) -> Plan:
 def plan(action: str, platform: str | None = None, host: str | None = None, port: int | None = None,
          python: str | None = None, home: Path | None = None, with_review_sync: bool = False) -> Plan:
     if action not in ("install", "uninstall", "status"):
-        raise ValueError("action: install | uninstall | status")
+        raise UserError("service.actions")
     t = Target.here(platform, host, port, python, home)
     if t.platform == "linux":
         return _linux_plan(action, t, with_review_sync)
@@ -223,7 +224,7 @@ def plan(action: str, platform: str | None = None, host: str | None = None, port
         return _mac_plan(action, t)
     if t.platform == "windows":
         return _win_plan(action, t)
-    raise ValueError(f"no service installer for platform {t.platform!r} – start `fundus serve` yourself")
+    raise UserError("service.no_installer", platform=repr(t.platform))
 
 
 def _run(cmd: list[str]) -> subprocess.CompletedProcess | None:
@@ -243,8 +244,7 @@ def execute(p: Plan, dry_run: bool = False, force: bool = False, runner=None) ->
         return out
     changed = [str(k) for k, v in p.files.items() if k.exists() and k.read_text(encoding="utf-8") != v]
     if changed and not force:
-        raise PermissionError("already installed with other content: " + ", ".join(changed) +
-                              " – check with --dry-run, replace with --force")
+        raise UserPermissionError("service.other_content", files=", ".join(changed))
     for path, content in p.files.items():
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(content, encoding="utf-8")

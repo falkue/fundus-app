@@ -23,12 +23,21 @@ import subprocess
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
+from fundus import i18n
+from fundus.i18n import UserError, UserLookupError, UserPermissionError
 from fundus.store import Store
 
+
+class UserFileNotFoundError(i18n.CodedError, FileNotFoundError):
+    """FileNotFoundError with a message code (fundus.i18n): text in the request's language, else as written."""
+
+    def __init__(self, code: str, **vars):
+        self._init_coded(code, vars)
+        FileNotFoundError.__init__(self, self.text())
+
+
 ACT_TYPES = ("law", "regulation", "directive", "ordinance", "guideline", "standard", "terms", "policy", "other")
-LABELS = {"law": "Gesetz", "regulation": "Verordnung (EU-Verordnung)", "directive": "Richtlinie (EU-Richtlinie)",
-          "ordinance": "Verordnung (Ausführungsrecht)", "guideline": "Leitlinie", "standard": "Norm / Standard",
-          "terms": "Nutzungsbedingungen", "policy": "Policy eines Anbieters", "other": "anderer Text"}
+LABELS = {k: i18n.lazy(f"dataset_texts.act_type.{k}") for k in ACT_TYPES}    # lazy: str() in the request's language
 VERSION_FIELDS = ("valid_from", "valid_to", "version_label", "published_at", "source_url")
 TEXT_FIELDS = ("identifier", "jurisdiction", "act_type", "issuer")
 ISO_DAY = re.compile(r"^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$")
@@ -53,7 +62,7 @@ def _day(v, field: str) -> str | None:
         return None
     s = str(v).strip()[:10]
     if not ISO_DAY.match(s):
-        raise ValueError(f"{field}: ISO date, e.g. 2026-07-27")
+        raise UserError("dataset_texts.iso_date", field=field)
     return s
 
 
@@ -61,14 +70,14 @@ def check_meta(act_type=None, valid_from=None, valid_to=None, published_at=None,
                need_valid_from: bool = True) -> dict:
     """Validate text metadata before anything is stored; returns the normalised dates."""
     if need_act_type and not act_type:
-        raise ValueError(f"a text needs act_type: {' | '.join(ACT_TYPES)}")
+        raise UserError("dataset_texts.needs_act_type", types=' | '.join(ACT_TYPES))
     if act_type and act_type not in ACT_TYPES:
-        raise ValueError(f"act_type: {' | '.join(ACT_TYPES)}")
+        raise UserError("dataset_texts.act_type", types=' | '.join(ACT_TYPES))
     vf, vt, pa = _day(valid_from, "valid_from"), _day(valid_to, "valid_to"), _day(published_at, "published_at")
     if need_valid_from and not vf:
-        raise ValueError("a version of a text needs valid_from (ISO date from which it applies)")
+        raise UserError("dataset_texts.version_needs_valid_from")
     if vf and vt and vt < vf:
-        raise ValueError("valid_to lies before valid_from")
+        raise UserError("dataset_texts.valid_to_before_from")
     return {"valid_from": vf, "valid_to": vt, "published_at": pa}
 
 
@@ -113,10 +122,10 @@ def set_version(store: Store, ref, n: int, changes: dict, actor: str = "cli") ->
     d = ds._row(store, ref)
     bad = set(changes) - set(VERSION_FIELDS)
     if bad:
-        raise ValueError(f"cannot change {sorted(bad)} of a version (fields: {', '.join(VERSION_FIELDS)})")
+        raise UserError("dataset_texts.cannot_change_version", bad=sorted(bad), fields=', '.join(VERSION_FIELDS))
     old = store.db.execute("SELECT * FROM dataset_version WHERE dataset_id = ? AND n = ?", (d["id"], int(n))).fetchone()
     if old is None:
-        raise LookupError(f"dataset:{d['id']} has no version {n}")
+        raise UserLookupError("dataset_texts.no_version", id=d['id'], version=n)
     ch = {}
     for k, v in changes.items():
         v = None if v in (None, "") else str(v).strip()
@@ -126,7 +135,7 @@ def set_version(store: Store, ref, n: int, changes: dict, actor: str = "cli") ->
     vf = ch.get("valid_from", old["valid_from"])
     vt = ch.get("valid_to", old["valid_to"])
     if vf and vt and vt < vf:
-        raise ValueError("valid_to lies before valid_from")
+        raise UserError("dataset_texts.valid_to_before_from")
     ch = {k: v for k, v in ch.items() if old[k] != v}
     if ch:
         with store.batch(actor):
@@ -172,10 +181,10 @@ def version_at(store: Store, ref, day: str, include_internal: bool = True, proje
     from fundus import datasets as ds
     d = ds._row(store, ref)
     if not ds._visible(d, include_internal, project, store):
-        raise PermissionError(f"dataset {ref} is internal; pass include_internal=true or its project")
+        raise UserPermissionError("dataset_texts.internal", ref=ref)
     day = _day(day, "date")
     if not day:
-        raise ValueError("date: ISO date, e.g. 2025-03-01")
+        raise UserError("dataset_texts.date_format")
     n = _at(store, d["id"], day)
     out = {"dataset": f"dataset:{d['id']}", "title": d["title"], "identifier": d["identifier"], "date": day}
     if n is None:
@@ -349,14 +358,14 @@ def convert(store: Store, ref, spec: dict, actor: str = "cli", dry_run: bool = F
     from fundus import datasets as ds
     d = ds._row(store, ref)
     if is_text(d):
-        raise ValueError(f"dataset:{d['id']} is already a text with versions")
+        raise UserError("dataset_texts.already_text", id=d['id'])
     if (d["holding"] or "stored") == "reference":
-        raise ValueError("a reference dataset cannot be converted (nothing stored)")
+        raise UserError("dataset_texts.reference_not_convertible")
     check_meta(act_type=spec.get("act_type"), need_act_type=True, need_valid_from=False)
     base = Path(spec.get("base") or ".").expanduser()
     vers = spec.get("versions") or []
     if not vers:
-        raise ValueError("spec.versions: at least one version")
+        raise UserError("dataset_texts.needs_version")
     have = {r[0] for r in store.db.execute("SELECT n FROM dataset_version WHERE dataset_id = ?", (d["id"],))}
     plan = []
     for v in vers:
@@ -364,11 +373,11 @@ def convert(store: Store, ref, spec: dict, actor: str = "cli", dry_run: bool = F
         files = [Path(f) if Path(f).is_absolute() else base / f for f in v.get("files") or []]
         missing = [str(f) for f in files if not f.is_file()]
         if missing:
-            raise FileNotFoundError(f"not found: {', '.join(missing)}")
+            raise UserFileNotFoundError("dataset_texts.files_not_found", files=', '.join(missing))
         if v.get("version") is not None and int(v["version"]) not in have:
-            raise LookupError(f"dataset:{d['id']} has no version {v['version']}")
+            raise UserLookupError("dataset_texts.no_version", id=d['id'], version=v['version'])
         if v.get("version") is None and not files:
-            raise ValueError(f"new version {v.get('version_label') or v.get('valid_from')}: files needed")
+            raise UserError("dataset_texts.new_version_needs_files", version=v.get('version_label') or v.get('valid_from'))
         plan.append({**v, "files": files})
     plan.sort(key=lambda v: (v.get("version") is None, int(v.get("version") or 0)))
     if dry_run:

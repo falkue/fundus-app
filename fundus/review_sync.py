@@ -22,6 +22,7 @@ from datetime import datetime, timezone
 
 from fundus import exhibits as ex
 from fundus import reviews as rv
+from fundus.i18n import UserError
 from fundus.store import Store
 
 INTERVAL = 30
@@ -279,7 +280,7 @@ def pull(store: Store, fc, rid: int) -> dict:
             try:
                 target, kind = None, it.get("kind")
                 if not isinstance(it.get("text", ""), (str, type(None))):
-                    raise ValueError("Text hat ein falsches Format")
+                    raise UserError("review_sync.bad_text")
                 note = it.get("note") if isinstance(it.get("note"), str) else None
                 shape = shape_from_wire(it.get("shape")) if kind == "shape" else None
                 if kind == "shape" and shape is None:
@@ -287,13 +288,13 @@ def pull(store: Store, fc, rid: int) -> dict:
                 if kind == "check":
                     t = it.get("target")
                     if not isinstance(t, dict) or not isinstance(t.get("kind"), str) or not isinstance(t.get("id"), (str, int)):
-                        raise ValueError("Prüfziel fehlt oder hat ein falsches Format")
+                        raise UserError("review_sync.bad_target")
                     evd = slide_evidence(store, s["exhibit_id"])
                     ok = ({("document", str(x["id"])) for x in evd["sources"]} | {(x["kind"], str(x["id"])) for x in evd["data"]}
                           | {("number", str(x["id"])) for x in evd["numbers"]})
                     target = (str(t.get("kind")), str(t.get("id")))
                     if target not in ok:
-                        raise ValueError("Quelle oder Datenpunkt gehört nicht zu dieser Folie")
+                        raise UserError("review_sync.target_not_on_slide")
                 res = rv.add(store, s["exhibit_id"], str(it.get("text") or ""), source="person", reviewer_ref=int(it["author"]),
                              review_id=rid, kind=kind if kind in ("comment", "shape", "check") else "comment", version=s["version"],
                              target=target, verdict=it.get("verdict") if kind == "check" else None, note=note,

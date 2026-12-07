@@ -9,7 +9,8 @@
  * - Wiederöffnen: ⌘K „Was ist neu?“ (Gruppe Hilfe) und der Link in der Verwaltung (openWhatsNew).
  * - Routen-Kürzel der Schritte: „@self-review“ = das zuletzt offene Selbst-Review (sonst gilt die Ausweichstelle).
  */
-import { startTour, shouldShow, isOpen, lang } from './tour.js';
+// i18n: done – no UI text (tour texts: whatsnew/<version>.json and tour.*)
+import { startTour, shouldShow, isOpen } from './tour.js';
 import { openSelfReviews, continueHref } from '../views/selbstreview-start.js';
 
 const SEEN = 'fundus-whatsnew-seen';
@@ -57,7 +58,6 @@ export function busy() {
 function run(content) {
   const v = content.version;
   return startTour(content, {
-    lang: lang(),
     resolveRoute,
     onClose: (reason) => {
       if (reason === 'later') store(sessionStorage, LATER, v);

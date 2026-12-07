@@ -2,7 +2,7 @@
 
 Every route except `hello` requires a device token (`Authorization: Bearer fdk_…`, fundus/devices.py); without a valid
 one it answers 401 with `WWW-Authenticate: Bearer`. JSON answers carry `Cache-Control: no-store`, errors are
-`{"error": <English code>, "message": <German text>}`. library and sets answer with `ETag: "<rev>"` and 304 on a matching
+`{"error": <English code>, "message": <text>}` (German; the language of X-Fundus-Lang when the app sends it). library and sets answer with `ETag: "<rev>"` and 304 on a matching
 `If-None-Match`. Images are served only for hashes of stored slide versions outside the trash; the file path is built
 from the validated hash alone. No CORS headers: the app is a native client, browsers of other origins get nothing.
 The data functions live in fundus/app_api.py; this file only does HTTP."""
@@ -15,7 +15,7 @@ import threading
 
 from fundus import mcp_server as srv
 
-from fundus import app_api, devices
+from fundus import app_api, devices, i18n
 from fundus.log import get as _get_log
 from fundus.modules import Module, Route
 
@@ -24,20 +24,17 @@ log = _get_log(__name__)
 IMG_RE = re.compile(r"^([0-9a-f]{64})\.(preview|w2400|full)$")
 BODY_LIMIT = 256 * 1024
 NO_STORE = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
-MESSAGES = {
-    "bad_request": "Ungültige Anfrage.",
-    "bad_set_id": "Ungültige Foliensatz-Nummer.",
-    "too_many": f"Höchstens {app_api.MAX_KNOWN} Foliensätze je Anfrage.",
-    "set_not_found": "Foliensatz nicht gefunden.",
-    "not_found": "Nicht gefunden.",
-    "unsupported_media_type": "Bitte application/json senden.",
-    "payload_too_large": "Anfrage zu gross.",
-    "forbidden": "Anfrage von fremder Herkunft abgelehnt.",
-    "internal": "Interner Fehler.",
-    "empty_query": "Suchbegriff fehlt.",
-    "query_too_long": f"Suchbegriff zu lang (höchstens {app_api.Q_MAX} Zeichen).",
-    "scope_forbidden": "Dieses Gerät darf nichts ändern.",
-}
+# Error codes of the app API (English, the contract with the app – never rename). Their texts for people live in
+# fundus/locales/<lang>.json as app.<code>; the language is the request's X-Fundus-Lang header (default German), never
+# the phone's Accept-Language, so an app without the header sees the same German texts as before 0.3.8.
+CODES = ("bad_request", "bad_set_id", "too_many", "set_not_found", "not_found", "unsupported_media_type",
+         "payload_too_large", "forbidden", "internal", "empty_query", "query_too_long", "scope_forbidden")
+_VARS = {"too_many": lambda: {"max": app_api.MAX_KNOWN}, "query_too_long": lambda: {"max": app_api.Q_MAX}}
+
+
+def message(code: str) -> str:
+    """The text for an app error code in the active language (set from X-Fundus-Lang by the route wrapper)."""
+    return i18n.tr(f"app.{code}", **_VARS.get(code, dict)()) if code in CODES else code
 
 
 def _json(payload, status: int = 200, etag: str | None = None, headers: dict | None = None):
@@ -51,7 +48,7 @@ def _json(payload, status: int = 200, etag: str | None = None, headers: dict | N
 
 
 def _error(code: str, status: int, headers: dict | None = None):
-    return _json({"error": code, "message": MESSAGES.get(code, code)}, status, headers=headers)
+    return _json({"error": code, "message": message(code)}, status, headers=headers)
 
 
 def _auth_error(e: devices.AuthError):
@@ -100,10 +97,10 @@ async def _guarded(request, fn):
                 return fn(srv._store(), device), None
         except LookupError as e:
             code = str(e.args[0]) if e.args else "not_found"
-            return None, _error(code if code in MESSAGES else "not_found", 404)
+            return None, _error(code if code in CODES else "not_found", 404)
         except ValueError as e:
             code = str(e.args[0]) if e.args else "bad_request"
-            return None, _error(code if code in MESSAGES else "bad_request", 400)
+            return None, _error(code if code in CODES else "bad_request", 400)
         except sqlite3.Error:
             log.exception("app api: database error on %s", request.url.path)
             return None, _error("internal", 500)
@@ -222,7 +219,7 @@ async def app_favorites(request):
     if not isinstance(sid, int) or isinstance(sid, bool) or not isinstance(on, bool) or not 0 < sid < 10 ** 12:
         return _error("bad_request", 400)
     if dev.get("scope") != "all":
-        return _json({"error": "forbidden", "message": MESSAGES["scope_forbidden"]}, 403)
+        return _json({"error": "forbidden", "message": message("scope_forbidden")}, 403)
     data, err = await _guarded(request, lambda st, d: app_api.set_favorite(st, sid, on, f"app:{d['name']}"))
     return err if err is not None else _json(data)
 

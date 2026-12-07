@@ -22,8 +22,19 @@ import time
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
+from fundus import i18n
 from fundus.dataset_texts import LABELS as ACT_LABELS
+from fundus.i18n import UserError, tr
 from fundus.store import Store, slug as _slug
+
+
+class UserFileNotFoundError(i18n.CodedError, FileNotFoundError):
+    """FileNotFoundError with a message code (fundus.i18n): text in the request's language, else as written."""
+
+    def __init__(self, code: str, **vars):
+        self._init_coded(code, vars)
+        FileNotFoundError.__init__(self, self.text())
+
 
 REAL_USES = ("show", "preview", "query", "path")          # counted as uses (uses_total, uses_30d, last_used, dormant)
 SEEN = ("search_hit", "ask_hit", "portal_view")            # reported separately as seen_30d
@@ -36,17 +47,25 @@ ORPHAN_AGE_H = 24
 ISO_DAY = re.compile(r"^\d{4}-(0[1-9]|1[0-2])(-\d{2})?$")
 SIZE_CLASSES = (("lt10mb", 10 * 1024 ** 2), ("lt100mb", 100 * 1024 ** 2), ("lt1gb", 1024 ** 3), ("ge1gb", None))
 
-LABELS = {
-    "frequency": {"annual": "jährlich", "semiannual": "halbjährlich", "quarterly": "quartalsweise", "monthly": "monatlich",
-                  "irregular": "unregelmässig", "once": "einmalig", None: "ohne Rhythmus"},
-    "visibility": {"public": "öffentlich", "internal": "intern"},
-    "lifecycle": {"active": "aktiv", "superseded": "ersetzt", "withdrawn": "zurückgezogen"},
-    "holding": {"stored": "in Fundus gespeichert", "reference": "Referenz", "evicted": "ausgelagert (anforderbar)"},
-    "origin": {"downloaded": "heruntergeladen", "derived": "abgeleitet", "own": "eigene Daten"},
-    "kind": {"data": "Daten", "crosswalk": "Crosswalk", "text": "Text mit Fassungen"},
+_L = i18n.lazy
+LABELS = {   # facet labels for people (lazy: rendered in the request's language)
+    "frequency": {"annual": _L("dataset_catalog.facet.frequency.annual"), "semiannual": _L("dataset_catalog.facet.frequency.semiannual"),
+                  "quarterly": _L("dataset_catalog.facet.frequency.quarterly"), "monthly": _L("dataset_catalog.facet.frequency.monthly"),
+                  "irregular": _L("dataset_catalog.facet.frequency.irregular"), "once": _L("dataset_catalog.facet.frequency.once"),
+                  None: _L("dataset_catalog.facet.frequency.none")},
+    "visibility": {"public": _L("dataset_catalog.facet.visibility.public"), "internal": _L("dataset_catalog.facet.visibility.internal")},
+    "lifecycle": {"active": _L("dataset_catalog.facet.lifecycle.active"), "superseded": _L("dataset_catalog.facet.lifecycle.superseded"),
+                  "withdrawn": _L("dataset_catalog.facet.lifecycle.withdrawn")},
+    "holding": {"stored": _L("dataset_catalog.facet.holding.stored"), "reference": _L("dataset_catalog.facet.holding.reference"),
+                "evicted": _L("dataset_catalog.facet.holding.evicted")},
+    "origin": {"downloaded": _L("dataset_catalog.facet.origin.downloaded"), "derived": _L("dataset_catalog.facet.origin.derived"),
+               "own": _L("dataset_catalog.facet.origin.own")},
+    "kind": {"data": _L("dataset_catalog.facet.kind.data"), "crosswalk": _L("dataset_catalog.facet.kind.crosswalk"),
+             "text": _L("dataset_catalog.facet.kind.text")},
     "act_type": ACT_LABELS,
     "size": {"lt10mb": "< 10 MB", "lt100mb": "10–100 MB", "lt1gb": "100 MB – 1 GB", "ge1gb": "≥ 1 GB"},
-    "status": {"new": "wird beschrieben", "described": "beschrieben", "failed": "Beschreibung fehlgeschlagen"},
+    "status": {"new": _L("dataset_catalog.facet.status.new"), "described": _L("dataset_catalog.facet.status.described"),
+               "failed": _L("dataset_catalog.facet.status.failed")},
 }
 
 
@@ -221,15 +240,16 @@ def _year(published: str | None) -> str | None:
 
 
 def citation(d, group: str | None = None) -> str:
-    """'<publisher> (<year>): <title>. <url>. Abgerufen <date>. Fundus dataset:<id> v<n>.'"""
-    who = group or d["publisher"] or "o. A."
+    """'<publisher> (<year>): <title>. <url>. Abgerufen <date>. Fundus dataset:<id> v<n>.' – in the request's language
+    (German outside a request)."""
+    who = group or d["publisher"] or i18n.tr("dataset_catalog.cite.no_author")
     when = (d["retrieved_at"] or d["created_at"] or "")[:10]
     title = (d["source_title"] or d["title"] or "").strip().rstrip(".")
-    parts = [f"{who} ({_year(d['published']) or 'o. J.'}): {title}."]
+    parts = [f"{who} ({_year(d['published']) or i18n.tr('dataset_catalog.cite.no_year')}): {title}."]
     if (d["url"] or "").strip():
         parts.append(f"{d['url'].strip().rstrip('.')}.")
     if when:
-        parts.append(f"Abgerufen {when}.")
+        parts.append(i18n.tr("dataset_catalog.cite.retrieved", date=when))
     parts.append(f"Fundus dataset:{d['id']} v{d['current_version']}.")
     return " ".join(parts)
 
@@ -237,7 +257,7 @@ def citation(d, group: str | None = None) -> str:
 def citation_bibtex(d, group: str | None = None) -> str:
     esc = lambda s: str(s).replace("{", "\\{").replace("}", "\\}")
     when = (d["retrieved_at"] or d["created_at"] or "")[:10]
-    fields = [("author", "{" + esc(group or d["publisher"] or "o. A.") + "}"), ("title", esc(d["source_title"] or d["title"])),
+    fields = [("author", "{" + esc(group or d["publisher"] or i18n.tr("dataset_catalog.cite.no_author")) + "}"), ("title", esc(d["source_title"] or d["title"])),
               ("year", _year(d["published"])), ("howpublished", f"\\url{{{d['url']}}}" if d["url"] else None),
               ("urldate", when or None), ("note", f"Fundus dataset:{d['id']} v{d['current_version']}")]
     body = ",\n".join(f"  {k} = {{{v}}}" for k, v in fields if v)
@@ -251,7 +271,7 @@ def check_lifecycle(store: Store, d, changes: dict) -> dict:
     out = {}
     life = changes.get("lifecycle", d["lifecycle"] or "active")
     if life not in LIFECYCLES:
-        raise ValueError(f"lifecycle: {' | '.join(LIFECYCLES)}")
+        raise UserError("dataset_catalog.lifecycle", lifecycles=' | '.join(LIFECYCLES))
     succ = d["superseded_by"]
     if "superseded_by" in changes:
         v = changes["superseded_by"]
@@ -261,16 +281,16 @@ def check_lifecycle(store: Store, d, changes: dict) -> dict:
             try:
                 s = ds._row(store, v)
             except LookupError:
-                raise ValueError(f"superseded_by: dataset {v} not found") from None
+                raise UserError("dataset_catalog.successor_not_found", ref=v) from None
             if s["id"] == d["id"]:
-                raise ValueError("superseded_by: a dataset cannot replace itself")
+                raise UserError("dataset_catalog.successor_self")
             succ = s["id"]
             if "lifecycle" not in changes:
                 life = "superseded"
             elif life != "superseded":
-                raise ValueError("superseded_by only goes with lifecycle 'superseded'")
+                raise UserError("dataset_catalog.successor_needs_superseded")
     if life == "superseded" and not succ:
-        raise ValueError("lifecycle 'superseded' needs superseded_by (the dataset that replaces it)")
+        raise UserError("dataset_catalog.superseded_needs_successor")
     if life != "superseded":
         succ = None
     out["lifecycle"], out["superseded_by"] = life, succ
@@ -323,20 +343,20 @@ def add_reference(store: Store, path, title: str | None = None, description: str
     from fundus import datasets as ds
     p = Path(str(path)).expanduser()
     if not p.exists():
-        raise FileNotFoundError(f"not found: {p}")
+        raise UserFileNotFoundError("dataset_catalog.not_found_path", path=p)
     p = p.resolve()
     if visibility not in ("public", "internal"):
-        raise ValueError("visibility: public | internal")
+        raise UserError("dataset_catalog.visibility")
     if frequency and frequency not in ds.FREQUENCIES:
-        raise ValueError(f"frequency: {' | '.join(ds.FREQUENCIES)}")
+        raise UserError("dataset_catalog.frequency", frequencies=' | '.join(ds.FREQUENCIES))
     if next_expected and not ds.ISO_MONTH.match(next_expected):
-        raise ValueError("next_expected: ISO month, e.g. 2027-09")
+        raise UserError("dataset_catalog.next_expected_format")
     if retrieved_at and not ISO_DAY.match(retrieved_at):
-        raise ValueError("retrieved_at: ISO date, e.g. 2026-11-03")
+        raise UserError("dataset_catalog.retrieved_at_format")
     dup = store.db.execute("SELECT l.dataset_id FROM dataset_location l JOIN dataset d ON d.id = l.dataset_id "
                            "WHERE l.path = ? AND d.removed_at IS NULL", (str(p),)).fetchone()
     if dup:
-        raise ValueError(f"{p} is already registered as dataset:{dup[0]}")
+        raise UserError("dataset_catalog.already_registered", path=p, id=dup[0])
     from fundus import dataset_storage as dst
     origin = dst.check_origin(origin)
     s = scan(p)
@@ -887,12 +907,12 @@ def facets(store: Store, items: list[dict]) -> dict:
 
     def label(facet, v):
         if facet == "project":
-            return projects.get(v) or v or "ohne Projekt"
+            return projects.get(v) or v or tr("dataset_catalog.no_project")
         if facet in ("industry", "topic", "region"):
             return vocab.get((facet, v)) or v
         if facet in LABELS:
-            return LABELS[facet].get(v, v if v is not None else "–")
-        return v if v is not None else "ohne Angabe"
+            return str(LABELS[facet].get(v, v if v is not None else "–"))
+        return v if v is not None else tr("dataset_catalog.not_given")
     order = ("project", "industry", "topic", "region", "publisher_group", "frequency", "visibility", "lifecycle", "holding", "origin", "kind",
              "jurisdiction", "act_type", "size", "status")
     out = {}

@@ -1,0 +1,74 @@
+{
+  "version": "0.3.8",
+  "welcome": {
+    "title": {
+      "de": "Fundus 0.3.8 ist da",
+      "en": "Fundus 0.3.8 is here"
+    },
+    "text": {
+      "de": "Fundus spricht jetzt Englisch – das ganze Portal in deiner Sprache, in einer Minute gezeigt.",
+      "en": "Fundus now speaks English – the whole portal in your language, shown in one minute."
+    }
+  },
+  "features": [
+    {
+      "de": "Sprachwahl Deutsch · Englisch",
+      "en": "Choose German or English"
+    },
+    {
+      "de": "Datum und Zahlen je Sprache",
+      "en": "Dates and numbers per language"
+    },
+    {
+      "de": "Meldungen und Einstellungen des Servers zweisprachig",
+      "en": "Server messages and settings in both languages"
+    },
+    {
+      "de": "Aufträge für Sessions bleiben deutsch",
+      "en": "Session briefs stay in German"
+    }
+  ],
+  "steps": [
+    {
+      "target": "#lang-toggle",
+      "side": "right",
+      "title": {
+        "de": "Fundus spricht jetzt Englisch",
+        "en": "Fundus now speaks English"
+      },
+      "text": {
+        "de": "Unten in der Seitenleiste wählst du die Sprache: <b>Auto</b> folgt dem Browser, <b>DE</b> und <b>EN</b> legen sie für diesen Browser fest. Auch <kbd>⌘K</kbd> mit „Sprache“ wechselt sie.",
+        "en": "Choose the language at the bottom of the sidebar: <b>Auto</b> follows the browser, <b>DE</b> and <b>EN</b> fix it for this browser. You can also switch with <kbd>⌘K</kbd> and “language”."
+      }
+    },
+    {
+      "route": "#heute",
+      "target": ".hd-head",
+      "side": "bottom",
+      "title": {
+        "de": "Datum und Zahlen",
+        "en": "Dates and numbers"
+      },
+      "text": {
+        "de": "Datum, Zahlen und Sortierung folgen der Sprache: Deutsch wie bisher, Englisch britisch (06/12/2026, 1,234.5). Ordner sortieren jetzt numerisch, „Ordner 2“ vor „Ordner 10“.",
+        "en": "Dates, numbers and sorting follow the language: German as before, English in British style (06/12/2026, 1,234.5). Folders now sort numerically, “Folder 2” before “Folder 10”."
+      },
+      "fallback": {
+        "target": "a.nav__link--today"
+      }
+    },
+    {
+      "route": "#verwaltung",
+      "target": ".dk-tabs",
+      "side": "bottom",
+      "title": {
+        "de": "Auch der Server spricht beide Sprachen",
+        "en": "The server speaks both languages too"
+      },
+      "text": {
+        "de": "Fehlermeldungen, Einstellungen und Zustände kommen vom Server in deiner Sprache. Aufträge für Sessions, die das Portal kopiert, bleiben deutsch, damit sie die Regeln der Sessions auslösen.",
+        "en": "Error messages, settings and states come from the server in your language. Session briefs that the portal copies stay in German so that they still trigger the session rules."
+      }
+    }
+  ]
+}

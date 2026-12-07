@@ -62,100 +62,10 @@ export function openAppDrawer(a) {
 function section(t, ...content) { return el('div.drawer__section', headline('h3', t), ...content); }
 export { badge };
 
-/* ==========================================================================
- * Lokale Dienste auf dem Spark (platform: "service", z. B. Fundus).
- * Statt Firebase-Diensten: Betriebszustand aus systemd + MCP-Probe.
- * Gemeinsam genutzt von Kartenraster, Detail-Panel und Ansicht #fundus.
- * svc = {mcp:{url,ok,ms,error}, units:[{unit,active,sub,result,next,lastTrigger,since}],
- *        snapshot:{ageHours,bytes,path}, lastImportJob, lastSnapshotJob, dbBytes, repo}
- * ========================================================================== */
+import { parseUnitTime, unitLabel, unitState, opsBar, opsState, opsList } from './fundus-ops.js';
+// Betriebszustand lokaler Dienste: seit 0.3.8 in fundus-ops.js (die Ansicht #statistik braucht nur diesen Teil).
+export { parseUnitTime, unitLabel, unitState, opsBar, opsState, opsList };
 const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
-const TZ_OFFSET = { CEST: '+02:00', CET: '+01:00', UTC: '+00:00', GMT: '+00:00' };
-const UNIT_LABEL = { mcp: 'MCP-Dienst (systemd)', snapshot: 'Snapshot-Timer', import: 'Import-Timer' };
-
-/** systemd-Zeitangabe („Sat 2026-10-24 13:35:00 CEST“) → Date oder null. */
-export function parseUnitTime(s) {
-  if (!s || typeof s !== 'string') return null;
-  const m = s.match(/(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}(?::\d{2})?)\s*([A-Z]{2,5})?/);
-  if (!m) return fmt.parseDate(s);
-  const d = new Date(`${m[1]}T${m[2]}${TZ_OFFSET[m[3]] ?? ''}`);
-  return Number.isNaN(d.getTime()) ? null : d;
-}
-const when = (s) => { const d = parseUnitTime(s); return d ? `${fmt.dateTime(d)} (${fmt.ago(d)})` : null; };
-const unitKind = (u) => (/mcp/.test(u?.unit ?? '') ? 'mcp' : /snapshot/.test(u?.unit ?? '') ? 'snapshot' : /import/.test(u?.unit ?? '') ? 'import' : null);
-export function unitLabel(u) { return UNIT_LABEL[unitKind(u)] ?? (String(u?.unit ?? '').endsWith('.timer') ? 'Timer' : 'Dienst'); }
-/** Zustand einer systemd-Einheit: aktiv = läuft, failed = kritisch, sonst Achtung; fehlt = keine Daten. */
-export function unitState(u) {
-  if (!u || !u.active) return 'unknown';
-  if (u.active === 'failed' || u.result === 'failed') return 'crit';
-  if (u.active !== 'active') return 'warn';
-  if (u.result && u.result !== 'success') return 'warn';
-  return 'ok';
-}
-const SUB_WORD = { running: 'läuft', waiting: 'wartet', exited: 'beendet', dead: 'gestoppt', failed: 'fehlgeschlagen', elapsed: 'abgelaufen' };
-const ACTIVE_WORD = { active: 'aktiv', inactive: 'inaktiv', failed: 'fehlgeschlagen', activating: 'startet', deactivating: 'stoppt', reloading: 'lädt neu' };
-function mcpState(m) { return !m ? 'unknown' : m.ok === true ? 'ok' : m.ok === false ? 'crit' : 'unknown'; }
-/** Alter des Snapshots: bis 3 h normal (stündlicher Timer), bis 26 h Achtung, darüber kritisch. */
-function snapshotState(s) { const h = s?.ageHours; return !isNum(h) ? 'unknown' : h <= 3 ? 'ok' : h <= 26 ? 'warn' : 'crit'; }
-function jobState(j) { return !j || !j.result ? 'unknown' : j.result === 'success' ? 'ok' : 'crit'; }
-function jobText(j) {
-  if (!j || !j.result) return 'keine Angabe';
-  const res = j.result === 'success' ? 'erfolgreich' : `fehlgeschlagen (${j.result})`;
-  return `${res}${j.exitStatus !== undefined && j.exitStatus !== null ? ` · Exit ${j.exitStatus}` : ''}`;
-}
-
-/** Kurzleiste für die App-Karte: MCP · Snapshot · Import, je Marke + Wort (Details im title). */
-export function opsBar(svc) {
-  const bar = el('span.opsbar');
-  const units = svc?.units ?? [];
-  const byKind = (k) => units.find((u) => unitKind(u) === k);
-  const mcpUnit = byKind('mcp');
-  const mcpS = svc?.mcp ? mcpState(svc.mcp) : unitState(mcpUnit);
-  const items = [
-    ['MCP', mcpS, svc?.mcp ? (svc.mcp.ok ? `MCP-Server erreichbar${isNum(svc.mcp.ms) ? ` (${fmt.int(svc.mcp.ms)} ms)` : ''}` : `MCP-Server nicht erreichbar${svc.mcp.error ? `: ${svc.mcp.error}` : ''}`) : 'MCP-Server: keine Probe'],
-    ['Snapshot', snapshotState(svc?.snapshot) === 'unknown' ? unitState(byKind('snapshot')) : snapshotState(svc?.snapshot), `Snapshot-Timer ${ACTIVE_WORD[byKind('snapshot')?.active] ?? 'unbekannt'}${isNum(svc?.snapshot?.ageHours) ? ` · letzter Snapshot vor ${fmt.hours(svc.snapshot.ageHours)}` : ''}`],
-    ['Import', unitState(byKind('import')) === 'ok' ? jobState(svc?.lastImportJob) === 'crit' ? 'crit' : 'ok' : unitState(byKind('import')), `Import-Timer ${ACTIVE_WORD[byKind('import')?.active] ?? 'unbekannt'}${byKind('import')?.next ? ` · nächster Lauf ${when(byKind('import').next)}` : ''} · letzter Import ${jobText(svc?.lastImportJob)}`],
-  ];
-  for (const [label, s, title] of items) bar.append(el('span.opsbar__item', { class: `opsbar__item opsbar__item--${norm(s)}`, title }, mark(s), el('span', label)));
-  return bar;
-}
-
-/** Gesamtzustand des Betriebs (schlechtester Einzelzustand; nur unbekannt, wenn gar nichts geliefert wurde). */
-export function opsState(svc) {
-  if (!svc) return 'unknown';
-  const rank = { ok: 0, unknown: 1, warn: 2, crit: 3 };
-  const states = [mcpState(svc.mcp), ...(svc.units ?? []).map(unitState), snapshotState(svc.snapshot), jobState(svc.lastImportJob)].filter((s) => s !== 'unknown');
-  return states.length ? states.reduce((w, s) => (rank[s] > rank[w] ? s : w), 'ok') : 'unknown';
-}
-
-/** Betriebsliste (Drawer und Ansicht #fundus): MCP, Einheiten, Snapshot, Jobs, Datenbank, Repository. */
-export function opsList(svc) {
-  const list = el('div.ops', { role: 'list' });
-  const row = (state, label, value, sub, title) => list.append(el('div.ops__row', { role: 'listitem' },
-    mark(state), el('span.ops__label', { title: title ?? label }, label), el('span.ops__value', value ?? el('span.muted', 'keine Angabe')),
-    sub ? el('span.ops__sub', { title: typeof sub === 'string' ? sub : null }, sub) : null));
-  if (!svc) { list.append(emptyNote('Keine Betriebsdaten geliefert.')); return list; }
-  const m = svc.mcp;
-  row(mcpState(m), 'MCP-Server (HTTP-Probe)', !m ? null : m.ok ? `erreichbar${isNum(m.ms) ? ` · ${fmt.int(m.ms)} ms` : ''}` : 'nicht erreichbar', m?.error ? `Fehler: ${m.error}` : (m?.url ?? null));
-  for (const u of svc.units ?? []) {
-    const k = unitKind(u);
-    const word = [ACTIVE_WORD[u.active] ?? u.active, SUB_WORD[u.sub] ?? u.sub].filter(Boolean).join(' · ');
-    let sub;
-    if (k === 'mcp' || !String(u.unit).endsWith('.timer')) sub = u.since ? `${u.unit} · seit ${when(u.since) ?? u.since}` : u.unit;
-    else sub = `${u.unit} · nächster Lauf ${u.next ? when(u.next) ?? u.next : 'keiner geplant'} · letzter ${u.lastTrigger ? when(u.lastTrigger) ?? u.lastTrigger : 'noch nie ausgelöst'}`;
-    row(unitState(u), unitLabel(u), word || null, sub, u.unit);
-  }
-  const s = svc.snapshot;
-  row(snapshotState(s), 'Letzter Snapshot', isNum(s?.ageHours) ? `vor ${fmt.hours(s.ageHours)}` : null, s ? [isNum(s.bytes) ? fmt.bytes(s.bytes) : null, s.path ?? null].filter(Boolean).join(' · ') || null : null);
-  if (svc.lastSnapshotJob) row(jobState(svc.lastSnapshotJob), 'Letzter Snapshot-Lauf', jobText(svc.lastSnapshotJob), svc.lastSnapshotJob.finished ? `beendet ${when(svc.lastSnapshotJob.finished) ?? svc.lastSnapshotJob.finished}` : 'Endzeit nicht gemeldet');
-  row(jobState(svc.lastImportJob), 'Letzter Import-Lauf', jobText(svc.lastImportJob), svc.lastImportJob?.finished ? `beendet ${when(svc.lastImportJob.finished) ?? svc.lastImportJob.finished}` : 'Endzeit nicht gemeldet (Timer seit dem Start noch nicht ausgelöst)');
-  row(isNum(svc.dbBytes) ? 'ok' : 'unknown', 'Datenbank (SQLite)', isNum(svc.dbBytes) ? fmt.bytes(svc.dbBytes) : null, svc.dbPath ?? null);
-  if (svc.repo && /^https?:\/\//.test(svc.repo)) {
-    list.append(el('div.ops__row', { role: 'listitem' }, lu('external-link', 'lu lu--sm ops__icon'), el('span.ops__label', 'Repository'),
-      el('a.ops__value.ops__link', { href: svc.repo, target: '_blank', rel: 'noopener noreferrer', title: svc.repo }, svc.repo.replace(/^https?:\/\/(www\.)?/, ''))));
-  }
-  return list;
-}
 
 /** Betriebsdaten der App (apps[].service) in die gemeinsame Form bringen. */
 export function serviceOf(a) { return a?.service ? { ...a.service, repo: a.service.repo ?? a.repo ?? null } : null; }

@@ -12,6 +12,7 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta, timezone
 
 import fundus.log
+from fundus import i18n
 from fundus import reviews as rv
 from fundus.store import Store
 
@@ -19,10 +20,13 @@ log = fundus.log.get(__name__)
 
 STALE_DAYS = 14
 BACKGROUND = ("entities", "entities:cluster", "nightly:tidy", "importer:maintenance", "review-sync")
-KIND_LABEL = {"exhibit": "Folienversionen", "observation": "Datenpunkte", "fact": "Fakten", "quote": "Zitate", "study": "Studien",
-              "practice": "Praxisbeispiele", "forecast": "Prognosen", "dataset": "Datensätze", "hypothesis": "Hypothesen",
-              "finding": "Findings", "document": "Quellen", "series": "Reihen", "exhibit_sequence": "Decks", "exhibit_set": "Foliensätze",
-              "entity": "Entitäten"}
+KIND_LABEL = {"exhibit": i18n.lazy("today.kind.exhibit"), "observation": i18n.lazy("today.kind.observation"),
+              "fact": i18n.lazy("today.kind.fact"), "quote": i18n.lazy("today.kind.quote"), "study": i18n.lazy("today.kind.study"),
+              "practice": i18n.lazy("today.kind.practice"), "forecast": i18n.lazy("today.kind.forecast"),
+              "dataset": i18n.lazy("today.kind.dataset"), "hypothesis": i18n.lazy("today.kind.hypothesis"),
+              "finding": i18n.lazy("today.kind.finding"), "document": i18n.lazy("today.kind.document"),
+              "series": i18n.lazy("today.kind.series"), "exhibit_sequence": i18n.lazy("today.kind.exhibit_sequence"),
+              "exhibit_set": i18n.lazy("today.kind.exhibit_set"), "entity": i18n.lazy("today.kind.entity")}
 
 
 def _utc(dt: datetime) -> str:
@@ -35,21 +39,21 @@ def _actor_label(actor: str | None) -> tuple[str, str]:
     if a.startswith("mcp:"):
         return a[4:], "session"
     if a == "mcp":
-        return "Claude-Sessions (ohne Namen)", "session"
+        return i18n.tr("today.actor.sessions"), "session"
     if a == "exhibits:hook":
-        return "Render-Hook (gerenderte Folien)", "render"
+        return i18n.tr("today.actor.render_hook"), "render"
     if a.startswith("importer"):
         return a.replace("importer:", "Import: "), "import"
     if a in BACKGROUND or a.startswith("nightly") or a.startswith("entities"):
-        return "Hintergrundjobs", "background"
+        return i18n.tr("today.actor.background"), "background"
     if a == "package":
         return "Fundus Cloud", "other"
     if a == "cli":
-        return "Kommandozeile", "other"
+        return i18n.tr("today.actor.cli"), "other"
     if a in ("gemini", "review-app"):
-        return {"gemini": "Gemini", "review-app": "Prüfung durch Personen"}[a], "other"
+        return ("Gemini" if a == "gemini" else i18n.tr("today.actor.review_app")), "other"
     if a in ("portal", "Falk (Portal)"):
-        return "Portal (du)", "portal"
+        return i18n.tr("today.actor.portal"), "portal"
     return a, "session" if a.startswith("SPARK") else "other"
 
 
@@ -77,7 +81,7 @@ def activity(store: Store, since: str, limit_actors: int = 12) -> list[dict]:
                 g["exhibits"].append(eid)
     out = []
     for g in groups.values():
-        g["summary"] = [{"kind": k, "label": KIND_LABEL.get(k, k), "n": n} for k, n in sorted(g["kinds"].items(), key=lambda x: -x[1])]
+        g["summary"] = [{"kind": k, "label": str(KIND_LABEL.get(k, k)), "n": n} for k, n in sorted(g["kinds"].items(), key=lambda x: -x[1])]
         g["projects"] = [p for p, _ in sorted(g["projects"].items(), key=lambda x: -x[1])][:4]
         thumbs = []
         for eid in g["exhibits"]:

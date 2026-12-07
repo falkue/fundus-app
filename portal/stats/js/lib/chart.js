@@ -9,6 +9,7 @@
  *     - gibt eine Aufräumfunktion zurück und registriert sie (runCleanups beim Ansichtswechsel)
  *   svgPx(container, width, height, label) → d3-Selektion eines pixelgenauen SVG
  */
+// i18n: done – no UI text (labels come from callers)
 const d3 = globalThis.d3;
 const cleanups = new Set();
 

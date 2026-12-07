@@ -121,6 +121,7 @@ def _compute_full(st: Store, today: dt.date) -> dict:
                        LEFT JOIN publisher p ON p.id = s.publisher_id GROUP BY s.id""")
     hist = {}
     span = {}
+    FRESH_CODE = {"≤ 1 Jahr": "le1", "1–2 Jahre": "y1_2", "2–5 Jahre": "y2_5", "über 5 Jahre": "gt5", "ohne Periode": "none"}
     fresh = {"≤ 1 Jahr": 0, "1–2 Jahre": 0, "2–5 Jahre": 0, "über 5 Jahre": 0, "ohne Periode": 0}
     for s in ser:
         if not s["n"]:
@@ -146,7 +147,8 @@ def _compute_full(st: Store, today: dt.date) -> dict:
         "multiPeriod": sum(1 for s in ser if s["periods"] >= 2),
         "periodsHistogram": [{"periods": k, "series": hist[k]} for k in order if k in hist],
         "spanYears": [{"span": k, "series": span[k]} for k in ("0", "1", "2–3", "4–6", "7+") if k in span],
-        "freshness": [{"bucket": k, "series": v} for k, v in fresh.items()],
+        # bucket stays German (older portals show it as is); code lets the portal translate it (0.3.8 WP-T)
+        "freshness": [{"bucket": k, "code": FRESH_CODE[k], "series": v} for k, v in fresh.items()],
         "dueForCheck": due, "neverChecked": sum(1 for s in ser if s["n"] and not s["last_checked"]),
         "top": [{"id": s["id"], "name": s["name"], "periods": s["periods"], "first": s["first"], "last": s["last"],
                  "publisher": s["publisher"], "unit": s["unit"]} for s in top_series],

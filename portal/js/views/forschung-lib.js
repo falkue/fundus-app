@@ -8,8 +8,10 @@
  * /api/research/hypotheses?…, /api/research/hypotheses/<id>, /api/research/findings?…, /api/research/findings/<id>;
  * POST /api/research/hypotheses/<id> | /api/research/findings/<id> {action, …}.
  */
+// i18n: done
 import { el } from '../lib/dom.js';
 import * as fmt from '../lib/fmt.js';
+import { t, locale } from '../lib/i18n.js';
 
 export const arr = (v) => (Array.isArray(v) ? v : []);
 export const kids = (...a) => a.filter((x) => x !== null && x !== undefined && x !== false && x !== '');
@@ -27,38 +29,38 @@ export async function api(path, body) {
 
 // ---------------------------------------------------------------- labels (plain German)
 export const VERDICTS = ['supported', 'partly_supported', 'not_supported', 'inconclusive'];
-export const VERDICT = { supported: 'gestützt', partly_supported: 'teilweise gestützt', not_supported: 'nicht gestützt', inconclusive: 'unentschieden' };
-export const STATUS = { idea: 'Idee', preregistered: 'Plan festgelegt', running: 'in Arbeit', result: 'Ergebnis', revised: 'überarbeitet', withdrawn: 'zurückgezogen' };
-export const KIND = { quantitative: 'quantitativ', qualitative: 'qualitativ', mixed: 'gemischt' };
-export const DIRECTION = { '+': 'positiver Zusammenhang erwartet', '-': 'negativer Zusammenhang erwartet', '−': 'negativer Zusammenhang erwartet',
-  '≠': 'ein Unterschied erwartet (Richtung offen)', none: 'ohne Richtung', qualitative: 'qualitativ, ohne Richtung' };
+export const VERDICT = { supported: t('forschung.verdict.supported'), partly_supported: t('forschung.verdict.partly_supported'), not_supported: t('forschung.verdict.not_supported'), inconclusive: t('forschung.verdict.inconclusive') };
+export const STATUS = { idea: t('forschung.status.idea'), preregistered: t('forschung.status.preregistered'), running: t('forschung.status.running'), result: t('forschung.status.result'), revised: t('forschung.status.revised'), withdrawn: t('forschung.status.withdrawn') };
+export const KIND = { quantitative: t('forschung.kind.quantitative'), qualitative: t('forschung.kind.qualitative'), mixed: t('forschung.kind.mixed') };
+export const DIRECTION = { '+': t('forschung.direction.positive'), '-': t('forschung.direction.negative'), '−': t('forschung.direction.negative'),
+  '≠': t('forschung.direction.difference'), none: t('forschung.direction.none'), qualitative: t('forschung.direction.qualitative') };
 export const STRENGTH = ['single_observation', 'recurring_pattern', 'saturated', 'quantified'];
-export const STRENGTH_LABEL = { single_observation: 'Einzelbeobachtung', recurring_pattern: 'wiederkehrendes Muster', saturated: 'gesättigt', quantified: 'mit Zahlen belegt' };
-export const FSTATUS = { draft: 'Entwurf', recorded: 'erfasst', revised: 'überarbeitet', withdrawn: 'zurückgezogen' };
-export const TIMING = { before_analysis: 'vor der Auswertung', after_data_seen: 'nach Blick in die Daten' };
-export const EVIDENCE = { dataset: 'Datensatz', observation: 'Beobachtung', document: 'Dokument', exhibit: 'Folie', photo: 'Foto', video: 'Video',
-  quote: 'Zitat', note: 'Notiz', file: 'Datei' };
+export const STRENGTH_LABEL = { single_observation: t('forschung.strength.single_observation'), recurring_pattern: t('forschung.strength.recurring_pattern'), saturated: t('forschung.strength.saturated'), quantified: t('forschung.strength.quantified') };
+export const FSTATUS = { draft: t('forschung.fstatus.draft'), recorded: t('forschung.fstatus.recorded'), revised: t('forschung.status.revised'), withdrawn: t('forschung.status.withdrawn') };
+export const TIMING = { before_analysis: t('forschung.timing.before_analysis'), after_data_seen: t('forschung.timing.after_data_seen') };
+export const EVIDENCE = { dataset: t('forschung.evidence.dataset'), observation: t('forschung.evidence.observation'), document: t('forschung.evidence.document'), exhibit: t('forschung.evidence.exhibit'), photo: t('forschung.evidence.photo'), video: t('forschung.evidence.video'),
+  quote: t('forschung.evidence.quote'), note: t('forschung.evidence.note'), file: t('forschung.evidence.file') };
 /** Relation labels from the point of view of the page that shows the link (out = this → other, in = other → this). */
 export const RELATION = {
-  sharpens: { out: 'schärft', in: 'wird geschärft von' }, replicates: { out: 'wiederholt', in: 'wird wiederholt von' },
-  contradicts: { out: 'widerspricht', in: 'widerspricht' }, extends: { out: 'erweitert', in: 'wird erweitert von' },
-  derived_from: { out: 'entstanden aus', in: 'Grundlage für' }, competes_with: { out: 'konkurriert mit', in: 'konkurriert mit' },
-  revises: { out: 'überarbeitet', in: 'überarbeitet durch' },
+  sharpens: { out: t('forschung.relation.sharpens_out'), in: t('forschung.relation.sharpens_in') }, replicates: { out: t('forschung.relation.replicates_out'), in: t('forschung.relation.replicates_in') },
+  contradicts: { out: t('forschung.relation.contradicts'), in: t('forschung.relation.contradicts') }, extends: { out: t('forschung.relation.extends_out'), in: t('forschung.relation.extends_in') },
+  derived_from: { out: t('forschung.relation.derived_from_out'), in: t('forschung.relation.derived_from_in') }, competes_with: { out: t('forschung.relation.competes_with'), in: t('forschung.relation.competes_with') },
+  revises: { out: t('forschung.relation.revises_out'), in: t('forschung.relation.revises_in') },
 };
 export const PREREG_FIELDS = [
-  ['statement', 'Aussage'], ['direction', 'Erwartung'], ['unit', 'Untersucht werden'], ['sample', 'Stichprobe'],
-  ['measures', 'Messung'], ['data', 'Daten'], ['method', 'Methode'], ['controls', 'Kontrollen'],
-  ['decision_rule', 'Wann gilt sie als gestützt?'], ['robustness_plan', 'Gegenproben']];
+  ['statement', t('forschung.prereg.statement')], ['direction', t('forschung.prereg.direction')], ['unit', t('forschung.prereg.unit')], ['sample', t('forschung.prereg.sample')],
+  ['measures', t('forschung.prereg.measures')], ['data', t('forschung.prereg.data')], ['method', t('forschung.prereg.method')], ['controls', t('forschung.prereg.controls')],
+  ['decision_rule', t('forschung.prereg.decision_rule')], ['robustness_plan', t('forschung.prereg.robustness_plan')]];
 
 /** The seven interpretation sections; `req` = needed for "vorhanden" (summary, explanation, limits, theory). */
 export const SECTIONS = [
-  { key: 'summary', label: 'Was das Ergebnis sagt', req: true, hint: 'Zwei, drei Sätze: Richtung, Grösse und Sicherheit – auch wenn es nicht gestützt oder unentschieden ist.' },
-  { key: 'explanation', label: 'Warum es so ausfiel', req: true, hint: 'Gründe. Bei nicht gestützten oder unentschiedenen Ergebnissen: Was haben wir gelernt? Reichten die Daten?' },
-  { key: 'alternatives', label: 'Andere Erklärungen', req: false, hint: 'Was könnte dasselbe Muster sonst erklären?' },
-  { key: 'limits', label: 'Grenzen', req: true, hint: 'Was die Aussage einschränkt: Ursache und Wirkung, Datenqualität, Messung, Übertragbarkeit.' },
-  { key: 'theory', label: 'Bedeutung für die Theorie', req: true, hint: 'Stützt, begrenzt oder widerlegt das Ergebnis die Theorie?' },
-  { key: 'relations', label: 'Bezug zu anderen Hypothesen und Findings', req: false, hint: 'Bestätigt, widerspricht oder schärft es andere? Codes nennen, z. B. H8.2.' },
-  { key: 'next', label: 'Nächste Schritte', req: false, hint: 'Anschlussfragen, bessere Daten, Wiederholung.' },
+  { key: 'summary', label: t('forschung.interp.summary'), req: true, hint: t('forschung.interp.summary_hint') },
+  { key: 'explanation', label: t('forschung.interp.explanation'), req: true, hint: t('forschung.interp.explanation_hint') },
+  { key: 'alternatives', label: t('forschung.interp.alternatives'), req: false, hint: t('forschung.interp.alternatives_hint') },
+  { key: 'limits', label: t('forschung.interp.limits'), req: true, hint: t('forschung.interp.limits_hint') },
+  { key: 'theory', label: t('forschung.interp.theory'), req: true, hint: t('forschung.interp.theory_hint') },
+  { key: 'relations', label: t('forschung.interp.relations'), req: false, hint: t('forschung.interp.relations_hint') },
+  { key: 'next', label: t('forschung.interp.next'), req: false, hint: t('forschung.interp.next_hint') },
 ];
 export function interpState(interp) {
   const s = interp?.sections ?? {};
@@ -68,10 +70,10 @@ export function interpState(interp) {
   return { done, need, filled, complete: done === need, state: done === need ? 'complete' : filled ? 'partial' : 'missing' };
 }
 /** "vorhanden" only when the four required parts are filled; a started one says "unvollständig". */
-export const interpWord = (state) => (state === 'complete' ? 'vorhanden' : state === 'partial' || state === 'incomplete' ? 'unvollständig' : 'fehlt');
+export const interpWord = (state) => (state === 'complete' ? t('forschung.interp_state.complete') : state === 'partial' || state === 'incomplete' ? t('forschung.interp_state.partial') : t('forschung.interp_state.missing'));
 
 /** The result as plain text in a small neutral pill – all verdicts look the same. */
-export function resultPill(verdict, none = 'noch kein Ergebnis') {
+export function resultPill(verdict, none = t('forschung.result.none')) {
   return el('span.fo-pill', { class: `fo-pill${verdict ? '' : ' fo-pill--none'}` }, verdict ? (VERDICT[verdict] ?? verdict) : none);
 }
 
@@ -106,8 +108,9 @@ export const findHref = (f) => `#forschung?f=${f.id ?? f}`;
 export const isFinding = (x) => (x.type ?? (String(x.ref ?? '').startsWith('finding:') ? 'finding' : 'hypothesis')) === 'finding';
 export const itemHref = (x) => (isFinding(x) ? findHref(x) : hypHref(x));
 /** "Serie 8" for numbered series; a series object without a number shows its title. */
-export const seriesLabel = (s) => (!s ? 'ohne Serie' : typeof s === 'string' ? s.replace(/^serie-/, 'Serie ')
-  : /^serie-\d/.test(s.slug ?? '') ? s.slug.replace(/^serie-/, 'Serie ') : (s.title ?? s.slug));
+const serieName = (slug) => slug.replace(/^serie-([\s\S]*)$/, (m, rest) => t('forschung.series.numbered', { n: rest }));
+export const seriesLabel = (s) => (!s ? t('forschung.series.none') : typeof s === 'string' ? serieName(s)
+  : /^serie-\d/.test(s.slug ?? '') ? serieName(s.slug) : (s.title ?? s.slug));
 
 // ---------------------------------------------------------------- minimal markdown (paragraphs, lists, headings, code, **bold**, `code`, links)
 function inline(text) {
@@ -117,11 +120,11 @@ function inline(text) {
   const s = String(text);
   for (const m of s.matchAll(re)) {
     if (m.index > last) out.push(...linkify(s.slice(last, m.index)));
-    const t = m[0];
-    if (t.startsWith('**')) out.push(el('strong', ...linkify(t.slice(2, -2))));
-    else if (t.startsWith('`')) out.push(el('code', t.slice(1, -1)));
-    else { const lm = t.match(/^\[([^\]]+)\]\(([^)]+)\)$/); out.push(el('a', { href: lm[2], target: '_blank', rel: 'noopener' }, lm[1])); }
-    last = m.index + t.length;
+    const tok = m[0];
+    if (tok.startsWith('**')) out.push(el('strong', ...linkify(tok.slice(2, -2))));
+    else if (tok.startsWith('`')) out.push(el('code', tok.slice(1, -1)));
+    else { const lm = tok.match(/^\[([^\]]+)\]\(([^)]+)\)$/); out.push(el('a', { href: lm[2], target: '_blank', rel: 'noopener' }, lm[1])); }
+    last = m.index + tok.length;
   }
   if (last < s.length) out.push(...linkify(s.slice(last)));
   return out;
@@ -161,7 +164,7 @@ export function md(text, cls = 'fo-md') {
 }
 
 // ---------------------------------------------------------------- numbers
-const nfs = (d) => new Intl.NumberFormat('de-CH', { maximumFractionDigits: d, minimumFractionDigits: 0 });
+const nfs = (d) => new Intl.NumberFormat(locale, { maximumFractionDigits: d, minimumFractionDigits: 0 });
 export function num(v) {
   if (typeof v !== 'number' || !Number.isFinite(v)) return '–';
   const a = Math.abs(v);

@@ -19,6 +19,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from fundus import exhibits as ex
+from fundus.i18n import UserError
 from fundus.store import Store
 
 API = 1
@@ -475,7 +476,7 @@ def set_favorite(store: Store, set_id: int, on: bool, actor: str) -> dict:
     an added set goes to the end, a set already marked is not added twice. LookupError('set_not_found')."""
     from fundus import projects
     if not isinstance(on, bool):
-        raise ValueError("favorite: true | false")
+        raise UserError("app_api.favorite_bool")
     if isinstance(set_id, bool):
         raise LookupError("set_not_found")
     try:

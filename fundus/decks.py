@@ -23,6 +23,8 @@ from pathlib import Path
 import numpy as np
 
 from fundus import exhibits as ex
+from fundus import i18n
+from fundus.i18n import UserError, UserLookupError
 from fundus.store import Store, slug as _slug
 
 THUMB = (64, 36)               # colour thumbnail for page matching (16:9)
@@ -90,9 +92,9 @@ def _save(store: Store, project: str, name: str, items: list[tuple[int, int, flo
     set_id = set_id or _majority_set(store, [e for e, _, _ in items])
     old = store.db.execute("SELECT * FROM exhibit_sequence WHERE project = ? AND name = ?", (project, name)).fetchone()
     if old is not None and old["set_id"]:
-        locks.guard_set(store, old["set_id"], f"changing the deck order '{name}'")
+        locks.guard_set(store, old["set_id"], i18n.lazy("locks.what.changing_deck_order", name=name))
     if set_id:
-        locks.guard_set(store, set_id, f"a new deck order '{name}'")
+        locks.guard_set(store, set_id, i18n.lazy("locks.what.new_deck_order", name=name))
     with store.batch(actor):
         if old is None:
             sid = store.db.execute(
@@ -123,12 +125,12 @@ def set_sequence(store: Store, project: str, name: str, slides: list, title: str
         project = ex.detect_project(os.path.expanduser(first))[0] if first else ""
     project = _slug(project or "")
     if not project:
-        raise ValueError("give the project (or absolute PNG paths under ~/Projects/<project>/)")
+        raise UserError("decks.give_project")
     name = " ".join(str(name or "").split())
     if not name:
-        raise ValueError("give the deck a name (e.g. 'deck-v4')")
+        raise UserError("decks.give_name")
     if not slides:
-        raise ValueError("slides must list the deck's PNG paths or exhibit refs in order")
+        raise UserError("decks.slides_in_order")
     items, missing = [], []
     for s in slides:
         hit = _entry(store, project, s, register)
@@ -137,7 +139,7 @@ def set_sequence(store: Store, project: str, name: str, slides: list, title: str
         else:
             items.append((hit[0], hit[1], None))
     if not items:
-        raise LookupError(f"none of the {len(slides)} slides is known in project '{project}'")
+        raise UserLookupError("decks.no_known_slides", n=len(slides), project=project)
     set_id = ex.resolve_set(store, set_ref, project)["id"] if set_ref not in (None, "") else None
     pp = Path(os.path.realpath(os.path.expanduser(pdf))) if pdf else None
     psha = _sha_file(pp) if pp and pp.is_file() else None
@@ -164,7 +166,7 @@ def get_sequence(store: Store, ref, project: str | None = None) -> dict:
             project, s = s.split("/", 1)
         row = store.db.execute("SELECT * FROM exhibit_sequence WHERE project = ? AND name = ?", (_slug(project or ""), s)).fetchone()
     if row is None:
-        raise LookupError(f"no ordered deck '{ref}'")
+        raise UserLookupError("decks.no_deck", ref=ref)
     out = _brief(row, store)
     out["slides"] = [{"position": r["position"], "id": r["exhibit_id"], "slug": r["slug"], "version": r["version"],
                       **({"score": round(r["score"], 4)} if r["score"] is not None else {})}
@@ -225,10 +227,10 @@ def rename_sequence(store: Store, ref, title: str, project: str | None = None, a
     from fundus import locks
     title = " ".join(str(title or "").split())
     if not title:
-        raise ValueError("title: the presentation's full name, e.g. 'Status quo report phase 1 – Where sales, service and AI stand today'")
+        raise UserError("decks.title_hint")
     seq = get_sequence(store, ref, project)
     if seq.get("set_id"):
-        locks.guard_set(store, seq["set_id"], f"renaming the deck '{seq['name']}'")
+        locks.guard_set(store, seq["set_id"], i18n.lazy("locks.what.renaming_deck", name=seq["name"]))
     old = store.db.execute("SELECT title FROM exhibit_sequence WHERE id = ?", (seq["id"],)).fetchone()["title"]
     with store.batch(actor):
         store.db.execute("UPDATE exhibit_sequence SET title = ?, updated_at = updated_at WHERE id = ?", (title, seq["id"]))
@@ -244,10 +246,10 @@ def set_label(store: Store, ref, short_label: str | None, project: str | None = 
     from fundus import locks
     label = " ".join(str(short_label or "").split()) or None
     if label and len(label) > LABEL_MAX:
-        raise ValueError(f"short_label: höchstens {LABEL_MAX} Zeichen")
+        raise UserError("decks.short_label_too_long", max=LABEL_MAX)
     seq = get_sequence(store, ref, project)
     if seq.get("set_id"):
-        locks.guard_set(store, seq["set_id"], f"changing the short label of '{seq['name']}'")
+        locks.guard_set(store, seq["set_id"], i18n.lazy("locks.what.changing_short_label", name=seq["name"]))
     old = store.db.execute("SELECT short_label FROM exhibit_sequence WHERE id = ?", (seq["id"],)).fetchone()["short_label"]
     with store.batch(actor):
         store.db.execute("UPDATE exhibit_sequence SET short_label = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
@@ -261,12 +263,12 @@ def set_default(store: Store, ref, on: bool, project: str | None = None, actor: 
     on=False removes the mark (then the newest deck is the default again)."""
     from fundus import locks
     if not isinstance(on, bool):
-        raise ValueError("default: true | false")
+        raise UserError("decks.default_bool")
     seq = get_sequence(store, ref, project)
     sid = seq.get("set_id")
     if not sid:
-        raise ValueError("deck has no slide set")
-    locks.guard_set(store, sid, f"changing the default deck of '{seq['name']}'")
+        raise UserError("decks.no_set")
+    locks.guard_set(store, sid, i18n.lazy("locks.what.changing_default_deck", name=seq["name"]))
     others = [r[0] for r in store.db.execute("SELECT id FROM exhibit_sequence WHERE set_id = ? AND id != ? AND is_default = 1",
                                              (sid, seq["id"]))]
     with store.batch(actor):
@@ -291,7 +293,7 @@ def delete_sequence(store: Store, ref, project: str | None = None, actor: str = 
     from fundus import locks
     seq = get_sequence(store, ref, project)
     if seq.get("set_id"):
-        locks.guard_set(store, seq["set_id"], f"deleting the deck order '{seq['name']}'")
+        locks.guard_set(store, seq["set_id"], i18n.lazy("locks.what.deleting_deck_order", name=seq["name"]))
     with store.batch(actor):
         store.db.execute("DELETE FROM exhibit_sequence WHERE id = ?", (seq["id"],))
         store.log("exhibit_sequence", seq["id"], "delete", {"project": seq["project"], "name": seq["name"]})
@@ -455,7 +457,7 @@ def import_pdf(store: Store, pdf, project: str | None = None, name: str | None =
     PDF wins; an unchanged PDF is skipped unless force."""
     pdf = Path(os.path.realpath(os.path.expanduser(str(pdf))))
     if not pdf.is_file():
-        raise ValueError(f"PDF not found: {pdf}")
+        raise UserError("decks.pdf_not_found", pdf=pdf)
     project = _slug(project) if project else ex.detect_project(pdf)[0]
     sha = _sha_file(pdf)
     if not force and store.db.execute("SELECT 1 FROM exhibit_pdf_seen WHERE pdf_sha = ?", (sha,)).fetchone():

@@ -24,6 +24,7 @@ from __future__ import annotations
 
 from datetime import date
 
+from fundus.i18n import UserError, UserLookupError, UserPermissionError
 from fundus.query import GRAN_ORDER, _period_key, clip, is_visible, parse_period
 from fundus.store import Store
 
@@ -40,7 +41,7 @@ def _row(store: Store, forecast):
     if isinstance(forecast, (int, str)):
         r = store.db.execute("SELECT * FROM forecast WHERE id = ?", (int(forecast),)).fetchone()
         if r is None:
-            raise LookupError(f"forecast {forecast} not found")
+            raise UserLookupError("forecasts.not_found", ref=forecast)
         return r
     return forecast
 
@@ -172,10 +173,10 @@ def resolve(store: Store, forecast_id: int, outcome: str, actual_value: float | 
     actual value, observation, note and resolution date. Internal forecasts need include_internal or their
     project; an internal observation can never resolve a public forecast. Returns the changed fields."""
     if outcome not in OUTCOMES:
-        raise ValueError(f"outcome must be one of {', '.join(OUTCOMES)}")
+        raise UserError("forecasts.bad_outcome", outcomes=', '.join(OUTCOMES))
     f = _row(store, forecast_id)
     if not is_visible(store, "forecast", f, include_internal, project):
-        raise PermissionError(f"forecast {f['id']} is internal; pass include_internal=true (or its project)")
+        raise UserPermissionError("forecasts.internal", id=f['id'])
     reopen = outcome in ("open", "due")
     if reopen:
         changes = {"outcome": outcome, "actual_value": None, "actual_observation_id": None,
@@ -184,10 +185,9 @@ def resolve(store: Store, forecast_id: int, outcome: str, actual_value: float | 
         if observation_id is not None:
             o = store.db.execute("SELECT * FROM observation WHERE id = ?", (int(observation_id),)).fetchone()
             if o is None:
-                raise LookupError(f"observation {observation_id} not found")
+                raise UserLookupError("forecasts.observation_not_found", id=observation_id)
             if not usable_for(store, f, o):
-                raise PermissionError(f"observation {observation_id} is internal and cannot resolve this "
-                                      f"{f['visibility']} forecast")
+                raise UserPermissionError("forecasts.observation_internal", id=observation_id, visibility=f['visibility'])
             if actual_value is None:
                 actual_value = o["value"]
         changes = {"outcome": outcome, "resolved_at": (today or date.today()).isoformat()}

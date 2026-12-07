@@ -38,6 +38,7 @@ from pathlib import Path
 from typing import Callable
 
 from fundus import config
+from fundus.i18n import UserError
 
 TIMERS = ("fundus-import.timer", "fundus-cleanup.timer", "fundus-embed.timer", "fundus-snapshot.timer")
 LOG_MAX = 5 * 1024 * 1024
@@ -459,5 +460,5 @@ def status(db_path=None, now: datetime | None = None) -> dict:
 def run_now(name: str, db_path) -> dict:
     """`fundus scheduler run JOB`: one job in the foreground, recorded like a scheduled run."""
     if name not in JOB_BY_NAME:
-        raise ValueError(f"unknown job {name!r} – one of {', '.join(JOB_BY_NAME)}")
+        raise UserError("scheduler.unknown_job", name=repr(name), jobs=', '.join(JOB_BY_NAME))
     return Scheduler(str(db_path)).run_job(JOB_BY_NAME[name], reason="manual")

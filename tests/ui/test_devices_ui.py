@@ -87,11 +87,10 @@ def server(tmp_path_factory):
 
 
 @pytest.fixture(scope="module")
-def browser():
-    with playwright_api.sync_playwright() as p:
-        b = p.chromium.launch()
-        yield b
-        b.close()
+def browser(ui_browser):
+    """The session's headless Chromium (tests/ui/conftest.py): a second sync_playwright in the same process fails while the
+    session one runs (`-m ui tests/ui` together with the i18n smoke)."""
+    return ui_browser
 
 
 @pytest.fixture(scope="module", autouse=True)

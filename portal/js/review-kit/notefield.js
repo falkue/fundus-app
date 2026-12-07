@@ -11,21 +11,23 @@
  *
  *   note:     { number?, text, weight?, shape? } — bearbeiten; null = neue Notiz.
  *   shape:    eine Form (zu der die Markierung gehört) — blendet die Markierungs-Chip ein.
- *   strings:  { newNote, editNote, error, suggestion, save, draftSaved, draftSaving, chip: {tool: label} }
+ *   strings:  { newNote, editNote, error, suggestion, save, chars, count ('{n} Zeichen', statt „n + chars“), draft, draftSaved,
+ *               draftSaving, chip: {tool: label} }
  */
+// i18n: done (German defaults stay for Fundus Review; the portal passes kit.* strings)
 
 export const MAX_LEN = 4000;
 export const DEFAULT_STRINGS = {
-  newNote: 'Neue Notiz',
-  editNote: 'Notiz {n} bearbeiten',
-  error: 'Fehler',
-  suggestion: 'Anregung',
-  save: 'Speichern',
-  chars: 'Zeichen',
-  draftSaving: 'Entwurf wird gespeichert…',
-  draftSaved: 'Entwurf gesichert {time}',
-  draft: 'Entwurf gespeichert',
-  chip: { rect: 'Rahmen', ellipse: 'Kreis', arrow: 'Pfeil', pen: 'Stift', text: 'Text' },
+  newNote: 'Neue Notiz',   // i18n-ignore: kit default (callers pass strings, kit.*)
+  editNote: 'Notiz {n} bearbeiten',   // i18n-ignore: kit default (callers pass strings, kit.*)
+  error: 'Fehler',   // i18n-ignore: kit default (callers pass strings, kit.*)
+  suggestion: 'Anregung',   // i18n-ignore: kit default (callers pass strings, kit.*)
+  save: 'Speichern',   // i18n-ignore: kit default (callers pass strings, kit.*)
+  chars: 'Zeichen',   // i18n-ignore: kit default (callers pass strings, kit.*)
+  draftSaving: 'Entwurf wird gespeichert…',   // i18n-ignore: kit default (callers pass strings, kit.*)
+  draftSaved: 'Entwurf gesichert {time}',   // i18n-ignore: kit default (callers pass strings, kit.*)
+  draft: 'Entwurf gespeichert',   // i18n-ignore: kit default (callers pass strings, kit.*)
+  chip: { rect: 'Rahmen', ellipse: 'Kreis', arrow: 'Pfeil', pen: 'Stift', text: 'Text' },   // i18n-ignore: kit default (callers pass strings, kit.*)
 };
 
 function el(spec, attrs, ...kids) {
@@ -87,7 +89,7 @@ export function createNoteField({ strings = {}, draftKey = 'default', onSave = (
   updateWeightButtons();   // Fehler ist vorgewählt – gleich sichtbar machen
 
   // ---- Statusanzeige --------------------------------------------------------------------------
-  const count = (n) => `${n} ${S.chars}`;
+  const count = (n) => (S.count ? S.count.replace('{n}', String(n)) : `${n} ${S.chars}`);
   function updateMeta(showDraft = true) {
     const parts = [count(text.length)];
     if (showDraft) parts.push(draftSavedAt ? S.draftSaved.replace('{time}', draftSavedAt) : S.draftSaving);

@@ -24,6 +24,17 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 
+from fundus import i18n
+
+
+class UserRuntimeError(i18n.CodedError, RuntimeError):
+    """RuntimeError with a message code (fundus.i18n): text in the request's language, else as written."""
+
+    def __init__(self, code: str, **vars):
+        self._init_coded(code, vars)
+        RuntimeError.__init__(self, self.text())
+
+
 LATEST = 7          # bump with every new migration
 
 
@@ -120,19 +131,19 @@ def _rebuild_exhibit_with_sets(db: sqlite3.Connection, ddl: str) -> None:
     new_cols = {c for c in _columns(db, "exhibit_new")}
     missing = [c for c in old_cols if c not in new_cols]
     if missing:
-        raise RuntimeError(f"exhibit columns {missing} are not in schema.sql – add them before migrating")
+        raise UserRuntimeError("migrations.exhibit_columns_missing", columns=missing)
     cols = ", ".join(old_cols)
     db.execute(f"INSERT INTO exhibit_new({cols}, set_id) SELECT {cols}, (SELECT s.id FROM exhibit_set s WHERE "
                f"s.project = exhibit.project AND s.is_default = 1) FROM exhibit")
     after = db.execute("SELECT count(*), coalesce(sum(id), 0) FROM exhibit_new").fetchone()
     if tuple(after) != tuple(before):
-        raise RuntimeError(f"exhibit rebuild lost rows: {tuple(before)} -> {tuple(after)}")
+        raise UserRuntimeError("migrations.exhibit_rows_lost", before=tuple(before), after=tuple(after))
     db.execute("DROP TABLE exhibit")
     db.execute("ALTER TABLE exhibit_new RENAME TO exhibit")
     for t in ("exhibit", "exhibit_version", "exhibit_deck", "exhibit_link", "exhibit_set_folder"):
         bad = db.execute(f"PRAGMA foreign_key_check({t})").fetchall()
         if bad:
-            raise RuntimeError(f"foreign key check failed after the exhibit rebuild ({t}: {len(bad)} rows)")
+            raise UserRuntimeError("migrations.exhibit_fk_failed", table=t, n=len(bad))
     db.execute("INSERT INTO changelog(item_kind, item_id, action, detail, actor) VALUES ('exhibit_set', '*', "
                "'migrate', ?, 'migration')", (json.dumps({"default_sets": projects, "exhibits": before[0]}),))
 
@@ -148,7 +159,7 @@ def _migrate_exhibit_sets(db: sqlite3.Connection) -> None:
         return
     m = re.search(r"CREATE TABLE IF NOT EXISTS exhibit \((.*?)\n\);", _SCHEMA_SQL.read_text(), re.S)
     if not m or "set_id" not in m.group(1):
-        raise RuntimeError("schema.sql: exhibit table definition with set_id not found")
+        raise UserRuntimeError("migrations.exhibit_definition_missing")
     ddl = "CREATE TABLE exhibit_new (" + m.group(1) + "\n)"
     db.commit()
     db.execute("PRAGMA foreign_keys = OFF")
@@ -180,7 +191,7 @@ def _migrate_entity_link(db: sqlite3.Connection) -> None:
             new = sql.replace("'fact','series')", "'fact','series','exhibit')", 1)
             new = re.sub(r"CREATE TABLE\s+\"?entity_link\"?", "CREATE TABLE entity_link_new", new, count=1)
             if "'exhibit'" not in new:
-                raise RuntimeError("unexpected entity_link schema – cannot add 'exhibit'")
+                raise UserRuntimeError("migrations.entity_link_schema")
             db.execute(new)
             db.execute("INSERT INTO entity_link_new SELECT * FROM entity_link")
             db.execute("DROP TABLE entity_link")
@@ -253,13 +264,13 @@ def _self_review_036(db: sqlite3.Connection) -> None:
         db.execute("ALTER TABLE review ADD COLUMN self_pos INTEGER")
     m = re.search(r"(CREATE TABLE IF NOT EXISTS review_self_progress \(.*?\n\);)", _SCHEMA_SQL.read_text(), re.S)
     if not m:
-        raise RuntimeError("schema.sql: review_self_progress not found")
+        raise UserRuntimeError("migrations.review_self_progress_missing")
     db.execute(m.group(1))
     if "scope" in set(_columns(db, "feedback")):
         return
     m = re.search(r"CREATE TABLE IF NOT EXISTS feedback \((.*?)\n\);", _SCHEMA_SQL.read_text(), re.S)
     if not m or "scope" not in m.group(1):
-        raise RuntimeError("schema.sql: feedback table definition with scope not found")
+        raise UserRuntimeError("migrations.feedback_definition_missing")
     old = _columns(db, "feedback")
     db.commit()
     db.execute("PRAGMA foreign_keys = OFF")
@@ -273,14 +284,14 @@ def _self_review_036(db: sqlite3.Connection) -> None:
                 n_old = db.execute("SELECT COUNT(*) FROM feedback").fetchone()[0]
                 n_new = db.execute("SELECT COUNT(*) FROM feedback_new").fetchone()[0]
                 if n_old != n_new:
-                    raise RuntimeError(f"feedback rebuild lost rows ({n_old} → {n_new})")
+                    raise UserRuntimeError("migrations.feedback_rows_lost", old=n_old, new=n_new)
                 db.execute("DROP TABLE feedback")
                 db.execute("ALTER TABLE feedback_new RENAME TO feedback")
                 db.execute("CREATE INDEX IF NOT EXISTS ix_feedback_exhibit ON feedback(exhibit_id, status)")
                 db.execute("CREATE INDEX IF NOT EXISTS ix_feedback_status ON feedback(status)")
                 bad = db.execute("PRAGMA foreign_key_check(feedback)").fetchall()
                 if bad:
-                    raise RuntimeError(f"feedback rebuild: {len(bad)} foreign key problems")
+                    raise UserRuntimeError("migrations.feedback_fk_failed", n=len(bad))
             db.commit()
         except Exception:
             db.rollback()
@@ -293,7 +304,7 @@ def _app_device_037(db: sqlite3.Connection) -> None:
     """Migration 5 (0.3.7, iPhone app): table app_device for device tokens (fundus/devices.py). Idempotent."""
     m = re.search(r"(CREATE TABLE IF NOT EXISTS app_device \(.*?\n\);)", _SCHEMA_SQL.read_text(), re.S)
     if not m:
-        raise RuntimeError("schema.sql: app_device not found")
+        raise UserRuntimeError("migrations.app_device_missing")
     db.execute(m.group(1))
 
 
@@ -355,8 +366,7 @@ def migrate(db, db_path: Path | None, backup: bool = True, log=print) -> dict:
     {"from": cur, "to": LATEST, "applied": [names], "backup": str(path) or None}."""
     cur = current(db)
     if cur > LATEST:
-        raise RuntimeError("Datenbank ist von einer neueren Fundus-Version "
-                           f"(Schema v{cur}, diese Version kennt v{LATEST}) – Fundus aktualisieren.")
+        raise UserRuntimeError("migrations.newer_schema", current=cur, latest=LATEST)
     todo = [m for m in MIGRATIONS if m.version > cur]
     if not todo:
         return {"from": cur, "to": cur, "applied": [], "backup": None}
@@ -384,7 +394,7 @@ def migrate(db, db_path: Path | None, backup: bool = True, log=print) -> dict:
                 db.rollback()
             except sqlite3.Error:
                 pass
-            raise RuntimeError(f"Migration v{m.version} ({m.name}) fehlgeschlagen: {type(e).__name__}: {e}") from e
+            raise UserRuntimeError("migrations.failed", version=m.version, name=m.name, type=type(e).__name__, error=e) from e
         applied.append(m.name)
         log(f"Migration v{m.version} ({m.name}) angewendet")
     return {"from": cur, "to": LATEST, "applied": applied, "backup": backup_path}

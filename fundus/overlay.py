@@ -11,6 +11,7 @@ import math
 from pathlib import Path
 
 from fundus import exhibits as ex
+from fundus.i18n import UserLookupError
 from fundus.store import Store
 
 MAGENTA = (209, 31, 110)           # --mark
@@ -77,7 +78,7 @@ def render(store: Store, fid):
     """Render the overlay of feedback point `fid` on the PNG of its version; None when there is no shape or the PNG is gone."""
     row = store.db.execute("SELECT * FROM feedback WHERE id = ?", (int(fid),)).fetchone()
     if row is None:
-        raise LookupError(f"feedback F-{fid} not found")
+        raise UserLookupError("overlay.feedback_not_found", fid=fid)
     if not row["shape"]:
         return None
     try:

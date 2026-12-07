@@ -22,7 +22,8 @@ import re
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from fundus import config as _config
+from fundus import config as _config, i18n
+from fundus.i18n import UserError, UserLookupError, UserPermissionError
 from fundus.store import Store, slug as _slug
 
 VERDICTS = ("supported", "partly_supported", "not_supported", "inconclusive")
@@ -47,30 +48,56 @@ IDEA_DAYS = 14
 # authors that are refused for interpretations: no model writes them (Falk, 3 Nov 2026)
 MODEL_AUTHORS = re.compile(r"gemma|qwen|llama|deepseek|nemotron|mistral|ollama|importer|gemini", re.I)
 
-LABELS = {
-    "verdict": {"supported": "gestützt", "partly_supported": "teilweise gestützt", "not_supported": "nicht gestützt",
-                "inconclusive": "unentschieden"},
-    "status": {"idea": "Idee", "preregistered": "präregistriert", "running": "läuft", "result": "Ergebnis",
-               "revised": "überarbeitet", "withdrawn": "zurückgezogen"},
-    "finding_status": {"draft": "Entwurf", "recorded": "erfasst", "revised": "überarbeitet", "withdrawn": "zurückgezogen"},
-    "kind": {"quantitative": "quantitativ", "qualitative": "qualitativ", "mixed": "gemischt"},
-    "strength": {"single_observation": "Einzelbeobachtung", "recurring_pattern": "wiederkehrendes Muster",
-                 "saturated": "gesättigt", "quantified": "quantifiziert"},
-    "relation": {"sharpens": "schärft", "replicates": "repliziert", "contradicts": "widerspricht", "extends": "erweitert",
-                 "derived_from": "entstanden aus", "competes_with": "konkurriert mit", "revises": "überarbeitet"},
-    "timing": {"before_analysis": "vor der Analyse", "after_data_seen": "nach Sicht auf die Daten"},
-    "interpretation": {"missing": "Interpretation fehlt", "incomplete": "Interpretation unvollständig",
-                       "complete": "Interpretation vollständig"},
-    "section": {"summary": "Was das Ergebnis sagt", "explanation": "Warum es so ausfiel", "alternatives": "Andere Erklärungen",
-                "limits": "Grenzen (Identifikation, Daten, Messung)", "theory": "Bedeutung für die Theorie",
-                "relations": "Bezug zu anderen Hypothesen und Findings", "next": "Nächste Schritte"},
-    "flag": {"interpretation_missing": "Interpretation fehlt", "data_newer_than_result": "Daten neuer als Ergebnis",
-             "prereg_after_result": "Präregistrierung nach dem Ergebnis", "prereg_time_unknown": "Zeitpunkt der Präregistrierung unbekannt",
-             "prereg_missing": "Ergebnis ohne Präregistrierung", "prereg_incomplete": "Präregistrierung unvollständig",
-             "prereg_hash_mismatch": "Prüfsumme der Präregistrierung stimmt nicht", "imported_partial": "nur aus Konzept/Übersicht importiert",
-             "sample_only": "nur Stichprobenlauf", "partial_data": "Daten unvollständig", "idea_without_prereg": "Idee ohne Präregistrierung",
-             "deviation_after_data": "Abweichung nach Sicht auf die Daten"},
+_L = i18n.lazy
+LABELS = {   # texts for people (lazy: rendered in the request's language; outside a request German as before)
+    "verdict": {"supported": _L("research.label.verdict.supported"),
+                "partly_supported": _L("research.label.verdict.partly_supported"),
+                "not_supported": _L("research.label.verdict.not_supported"),
+                "inconclusive": _L("research.label.verdict.inconclusive")},
+    "status": {"idea": _L("research.label.status.idea"), "preregistered": _L("research.label.status.preregistered"),
+               "running": _L("research.label.status.running"), "result": _L("research.label.status.result"),
+               "revised": _L("research.label.status.revised"), "withdrawn": _L("research.label.status.withdrawn")},
+    "finding_status": {"draft": _L("research.label.finding_status.draft"),
+                       "recorded": _L("research.label.finding_status.recorded"),
+                       "revised": _L("research.label.finding_status.revised"),
+                       "withdrawn": _L("research.label.finding_status.withdrawn")},
+    "kind": {"quantitative": _L("research.label.kind.quantitative"), "qualitative": _L("research.label.kind.qualitative"),
+             "mixed": _L("research.label.kind.mixed")},
+    "strength": {"single_observation": _L("research.label.strength.single_observation"),
+                 "recurring_pattern": _L("research.label.strength.recurring_pattern"),
+                 "saturated": _L("research.label.strength.saturated"),
+                 "quantified": _L("research.label.strength.quantified")},
+    "relation": {"sharpens": _L("research.label.relation.sharpens"), "replicates": _L("research.label.relation.replicates"),
+                 "contradicts": _L("research.label.relation.contradicts"), "extends": _L("research.label.relation.extends"),
+                 "derived_from": _L("research.label.relation.derived_from"),
+                 "competes_with": _L("research.label.relation.competes_with"),
+                 "revises": _L("research.label.relation.revises")},
+    "timing": {"before_analysis": _L("research.label.timing.before_analysis"),
+               "after_data_seen": _L("research.label.timing.after_data_seen")},
+    "interpretation": {"missing": _L("research.label.interpretation.missing"),
+                       "incomplete": _L("research.label.interpretation.incomplete"),
+                       "complete": _L("research.label.interpretation.complete")},
+    "section": {"summary": _L("research.label.section.summary"), "explanation": _L("research.label.section.explanation"),
+                "alternatives": _L("research.label.section.alternatives"), "limits": _L("research.label.section.limits"),
+                "theory": _L("research.label.section.theory"), "relations": _L("research.label.section.relations"),
+                "next": _L("research.label.section.next")},
+    "flag": {"interpretation_missing": _L("research.label.flag.interpretation_missing"),
+             "data_newer_than_result": _L("research.label.flag.data_newer_than_result"),
+             "prereg_after_result": _L("research.label.flag.prereg_after_result"),
+             "prereg_time_unknown": _L("research.label.flag.prereg_time_unknown"),
+             "prereg_missing": _L("research.label.flag.prereg_missing"),
+             "prereg_incomplete": _L("research.label.flag.prereg_incomplete"),
+             "prereg_hash_mismatch": _L("research.label.flag.prereg_hash_mismatch"),
+             "imported_partial": _L("research.label.flag.imported_partial"),
+             "sample_only": _L("research.label.flag.sample_only"), "partial_data": _L("research.label.flag.partial_data"),
+             "idea_without_prereg": _L("research.label.flag.idea_without_prereg"),
+             "deviation_after_data": _L("research.label.flag.deviation_after_data")},
 }
+
+
+def _label(group: str, key: str, lang: str | None = None) -> str:
+    """LABELS[group][key] as text: the request's language (German outside a request); `lang` fixes it (stored index)."""
+    return i18n.tr(LABELS[group][key].code, lang)
 
 
 # ------------------------------------------------------------------ small helpers
@@ -124,7 +151,7 @@ def norm_verdict(v) -> str:
         return VERDICT_ALIASES[k]
     if k.replace(" ", "_") in VERDICTS:
         return k.replace(" ", "_")
-    raise ValueError(f"verdict must be one of {', '.join(VERDICTS)} (got {v!r})")
+    raise UserError("research.bad_verdict", verdicts=', '.join(VERDICTS), got=repr(v))
 
 
 def norm_direction(v) -> str | None:
@@ -136,7 +163,7 @@ def norm_direction(v) -> str | None:
              "qualitative": "none", "n/a": "none", "keine": "none", "qualitativ": "none"}
     if s in table:
         return table[s]
-    raise ValueError("direction: + | − | ≠ | none (qualitative)")
+    raise UserError("research.bad_direction")
 
 
 def interpretation_state(sec: dict | None) -> str:
@@ -181,7 +208,7 @@ def series_row(store: Store, ref):
         if not r and re.fullmatch(r"(?:series|serie)[- ]?\d+", s, re.I):
             r = store.db.execute("SELECT * FROM research_series WHERE slug = ?", (f"serie-{_series_num(s)}",)).fetchone()
     if not r:
-        raise LookupError(f"research series {ref} not found")
+        raise UserLookupError("research.series_not_found", ref=ref)
     return r
 
 
@@ -196,8 +223,7 @@ def _by_code(store: Store, table: str, code: str, series=None):
     exact = [r for r in rows if r["code"].lower() == code.lower()]
     rows = exact or rows
     if len(rows) > 1:
-        raise LookupError(f"{code} is ambiguous ({len(rows)} matches) – pass series= or the numeric ref "
-                          f"({', '.join(f'{table}:{r[0]}' for r in rows[:5])})")
+        raise UserLookupError("research.ambiguous_code", item=code, n=len(rows), refs=', '.join(f'{table}:{r[0]}' for r in rows[:5]))
     return rows[0] if rows else None
 
 
@@ -207,7 +233,7 @@ def hyp_row(store: Store, ref, series=None):
     else:
         r = _by_code(store, "hypothesis", str(ref).strip().removeprefix("hypothesis:"), series)
     if not r:
-        raise LookupError(f"hypothesis {ref} not found")
+        raise UserLookupError("research.hypothesis_not_found", ref=ref)
     return r
 
 
@@ -217,7 +243,7 @@ def finding_row(store: Store, ref, series=None):
     else:
         r = _by_code(store, "finding", str(ref).strip().removeprefix("finding:"), series)
     if not r:
-        raise LookupError(f"finding {ref} not found")
+        raise UserLookupError("research.finding_not_found", ref=ref)
     return r
 
 
@@ -279,11 +305,11 @@ def create_series(store: Store, slug: str, title: str, programme: str | None = N
                   visibility: str = "internal", actor: str | None = None, source: str = "registered") -> dict:
     s = _slug(slug or title)
     if not s or not (title or "").strip():
-        raise ValueError("a series needs slug and title")
+        raise UserError("research.series_needs_slug_title")
     if visibility not in ("public", "internal"):
-        raise ValueError("visibility: public | internal")
+        raise UserError("research.visibility")
     if store.db.execute("SELECT 1 FROM research_series WHERE slug = ?", (s,)).fetchone():
-        raise ValueError(f"series {s} exists – use action='update'")
+        raise UserError("research.series_exists", slug=s)
     now = _now()
     cur = store.db.execute(
         "INSERT INTO research_series(slug, title, programme, project, summary, proposal_path, theory_cards, visibility, source, "
@@ -315,7 +341,7 @@ def update_series(store: Store, ref, changes: dict, actor: str | None = None) ->
     r = series_row(store, ref)
     bad = set(changes or {}) - set(SERIES_EDITABLE)
     if bad or not changes:
-        raise ValueError(f"editable: {', '.join(SERIES_EDITABLE)}")
+        raise UserError("research.editable", fields=', '.join(SERIES_EDITABLE))
     vals = {}
     for k, v in changes.items():
         if k == "theory_cards":
@@ -323,7 +349,7 @@ def update_series(store: Store, ref, changes: dict, actor: str | None = None) ->
         elif k == "project":
             v = _slug(v) if v else None
         elif k == "visibility" and v not in ("public", "internal"):
-            raise ValueError("visibility: public | internal")
+            raise UserError("research.visibility")
         vals[k] = v
     store.db.execute(f"UPDATE research_series SET {', '.join(f'{k} = ?' for k in vals)}, updated_at = ? WHERE id = ?",
                      (*vals.values(), _now(), r["id"]))
@@ -353,7 +379,7 @@ def series_list(store: Store, include_internal: bool = True, project: str | None
 def series_get(store: Store, ref, include_internal: bool = True, project: str | None = None) -> dict:
     r = series_row(store, ref)
     if not _visible(r, include_internal, project):
-        raise PermissionError(f"series {r['slug']} is internal; pass include_internal=true or its project")
+        raise UserPermissionError("research.series_internal", slug=r['slug'])
     ctx = _ctx(store)
     hyps = [_brief_h(store, h, ctx) for h in store.db.execute(
         "SELECT * FROM hypothesis WHERE series_id = ? ORDER BY id", (r["id"],)) if _visible(h, include_internal, project)]
@@ -395,14 +421,14 @@ def _check_tags(store: Store, tags) -> dict | None:
     if not tags:
         return None
     if not isinstance(tags, dict):
-        raise ValueError("tags: {industry: [...], topic: [...], region: [...]} (values from fundus_vocab)")
+        raise UserError("research.tags_format")
     known = store.vocab_values()
     out = {}
     for facet, vals in tags.items():
         vals = [vals] if isinstance(vals, str) else list(vals or [])
         for v in vals:
             if (facet, v) not in known:
-                raise ValueError(f"unknown tag {facet}={v} – use fundus_vocab")
+                raise UserError("research.unknown_tag", facet=facet, value=v)
         if vals:
             out[facet] = vals
     return out or None
@@ -417,19 +443,19 @@ def create_hypothesis(store: Store, statement: str, code: str | None = None, ser
     """Record a hypothesis as soon as it is stated (status idea). prereg = draft fields (frozen only by preregister)."""
     statement = (statement or "").strip()
     if not statement:
-        raise ValueError("a hypothesis needs a statement")
+        raise UserError("research.hypothesis_needs_statement")
     if kind not in KINDS:
-        raise ValueError(f"kind: {' | '.join(KINDS)}")
+        raise UserError("research.kind", kinds=' | '.join(KINDS))
     if visibility not in ("public", "internal"):
-        raise ValueError("visibility: public | internal")
+        raise UserError("research.visibility")
     if status not in STATUSES:
-        raise ValueError(f"status: {' | '.join(STATUSES)}")
+        raise UserError("research.status", statuses=' | '.join(STATUSES))
     s = series_row(store, series) if series not in (None, "") else None
     sid = s["id"] if s else None
     code = (code or "").strip() or _next_code(store, "hypothesis", "H", sid, s["slug"] if s else None)
     if store.db.execute("SELECT 1 FROM hypothesis WHERE coalesce(series_id, 0) = ? AND lower(code) = lower(?)",
                         (sid or 0, code)).fetchone():
-        raise ValueError(f"hypothesis {code} exists in this series")
+        raise UserError("research.hypothesis_exists", item=code)
     fid = finding_row(store, derived_from_finding)["id"] if derived_from_finding not in (None, "") else None
     proj = _slug(project) if project else (s["project"] if s else None)
     now = _now()
@@ -506,10 +532,10 @@ def save_prereg_draft(store: Store, ref, fields: dict) -> dict:
     h = hyp_row(store, ref)
     bad = set(fields or {}) - set(PREREG_FIELDS) - {"text"}
     if bad:
-        raise ValueError(f"unknown pre-registration fields {sorted(bad)}; fields: {', '.join(PREREG_FIELDS)}")
+        raise UserError("research.unknown_prereg_fields", bad=sorted(bad), fields=', '.join(PREREG_FIELDS))
     p = _prereg(store, h["id"])
     if p and p["frozen_at"]:
-        raise PermissionError(f"the pre-registration of {h['code']} is frozen ({p['frozen_at']}) – record a deviation instead")
+        raise UserPermissionError("research.prereg_frozen", item=h['code'], frozen_at=p['frozen_at'])
     vals = _prereg_values(fields)
     if "text" in fields:
         vals["text"] = _txt(fields["text"])
@@ -546,11 +572,11 @@ def preregister_external(store: Store, ref, frozen_at: str, source: str, fields:
     try:
         fa = datetime.strptime(fa, "%Y-%m-%d %H:%M:%S" if fa.count(":") == 2 else "%Y-%m-%d %H:%M").strftime("%Y-%m-%d %H:%M:%S")
     except ValueError:
-        raise ValueError("frozen_at must be local time 'YYYY-MM-DD HH:MM[:SS]'") from None
+        raise UserError("research.frozen_at_format") from None
     if fa > _now():
-        raise ValueError(f"frozen_at {fa} lies in the future")
+        raise UserError("research.frozen_at_future", frozen_at=fa)
     if not (source or "").strip():
-        raise ValueError("source required: the external registration (id/URL, where its checksum lies)")
+        raise UserError("research.source_required")
     return preregister(store, ref, fields, actor, series, _external=(fa, f"external:{source.strip()}"))
 
 
@@ -560,10 +586,10 @@ def preregister(store: Store, ref, fields: dict | None = None, actor: str | None
     or decision rule is missing. Afterwards nothing of it can change – only deviations are appended."""
     h = hyp_row(store, ref, series)
     if h["status"] in ("withdrawn", "revised"):
-        raise ValueError(f"{h['code']} is {h['status']}")
+        raise UserError("research.hypothesis_in_status", item=h['code'], status=h['status'])
     p = _prereg(store, h["id"])
     if p and p["frozen_at"]:
-        raise PermissionError(f"{h['code']} is already pre-registered (frozen {p['frozen_at']}, sha256 {p['sha256'][:12]}…)")
+        raise UserPermissionError("research.already_preregistered", item=h['code'], frozen_at=p['frozen_at'], sha=p['sha256'][:12])
     if fields:
         save_prereg_draft(store, h["id"], fields)
     p = dict(_prereg(store, h["id"]) or {})
@@ -576,8 +602,7 @@ def preregister(store: Store, ref, fields: dict | None = None, actor: str | None
         p["direction"] = "none"
     miss = _missing_prereg(p)
     if miss:
-        raise ValueError(f"pre-registration of {h['code']} refused – missing: {', '.join(miss)} "
-                         f"(required: statement, direction, measures/operationalisation, data or material, method, decision rule)")
+        raise UserError("research.prereg_refused", item=h['code'], missing=', '.join(miss))
     if _external:
         return _freeze(store, h, p, _external[0], "external", _external[1], actor)
     return _freeze(store, h, p, _now(), "registered", "registered", actor)
@@ -611,9 +636,9 @@ def start(store: Store, ref, actor: str | None = None) -> dict:
     h = hyp_row(store, ref)
     p = _prereg(store, h["id"])
     if not (p and p["frozen_at"]):
-        raise PermissionError(f"{h['code']} is not pre-registered – preregister before any estimation or analysis")
+        raise UserPermissionError("research.not_preregistered_start", item=h['code'])
     if h["status"] in ("withdrawn", "revised"):
-        raise ValueError(f"{h['code']} is {h['status']}")
+        raise UserError("research.hypothesis_in_status", item=h['code'], status=h['status'])
     store.db.execute("UPDATE hypothesis SET status = 'running', updated_at = ? WHERE id = ?", (_now(), h["id"]))
     store.log("hypothesis", h["id"], "start")
     _commit(store)
@@ -638,13 +663,13 @@ def add_deviation(store: Store, ref, field: str, after, reason: str, timing: str
     h = hyp_row(store, ref)
     p = _prereg(store, h["id"])
     if not (p and p["frozen_at"]):
-        raise ValueError(f"{h['code']} has no frozen pre-registration – change the draft instead (prereg)")
+        raise UserError("research.no_frozen_prereg", item=h['code'])
     if timing not in TIMINGS:
-        raise ValueError("timing: before_analysis | after_data_seen")
+        raise UserError("research.timing")
     if not (reason or "").strip():
-        raise ValueError("a deviation needs a reason")
+        raise UserError("research.deviation_needs_reason")
     if not (field or "").strip():
-        raise ValueError(f"field: which part changes (e.g. {', '.join(PREREG_FIELDS[:7])} or free text)")
+        raise UserError("research.deviation_field", fields=', '.join(PREREG_FIELDS[:7]))
     if before is None:
         before = (effective_prereg(store, h["id"]) or {}).get(field)
     store.db.execute("INSERT INTO hypothesis_deviation(hypothesis_id, at, field, before, after, reason, timing, by) "
@@ -715,7 +740,7 @@ def _num(v):
     try:
         return float(v)
     except (TypeError, ValueError):
-        raise ValueError(f"not a number: {v!r}")
+        raise UserError("research.not_a_number", value=repr(v))
 
 
 def add_result(store: Store, ref, verdict, effect: str | None = None, estimate=None, ci_low=None, ci_high=None,
@@ -730,11 +755,10 @@ def add_result(store: Store, ref, verdict, effect: str | None = None, estimate=N
     h = hyp_row(store, ref)
     v = norm_verdict(verdict)
     if h["status"] == "withdrawn":
-        raise ValueError(f"{h['code']} is withdrawn")
+        raise UserError("research.hypothesis_withdrawn", item=h['code'])
     p = _prereg(store, h["id"])
     if source == "registered" and not (p and p["frozen_at"]):
-        raise PermissionError(f"{h['code']} is not pre-registered – a result needs a frozen pre-registration "
-                              f"(for an exploratory result record a finding instead)")
+        raise UserPermissionError("research.result_needs_prereg", item=h['code'])
     if isinstance(n, str) and not n.strip().isdigit():
         n_text, n = n_text or n, None
     key = result_key(h["id"], v, _txt(effect), _num(estimate), _num(ci_low), _num(ci_high), n, _txt(n_text), sample_run)
@@ -742,7 +766,7 @@ def add_result(store: Store, ref, verdict, effect: str | None = None, estimate=N
     if last is not None and _row_key(last) == key:
         out = get_hypothesis(store, h["id"])
         out.update({"unchanged": True, "result": f"result:{last['id']}",
-                    "note": "identisch mit dem aktuellen Ergebnis – nicht doppelt angelegt"})
+                    "note": i18n.tr("research.result_unchanged")})
         return out
     at = at or _now()
     ins = norm_inputs(store, inputs, at)
@@ -787,12 +811,12 @@ def _owner(store: Store, owner_kind: str, owner_ref) -> tuple[str, int, object]:
     if owner_kind in ("result", "hypothesis_result"):
         r = store.db.execute("SELECT * FROM hypothesis_result WHERE id = ?", (int(str(owner_ref).split(":")[-1]),)).fetchone()
         if not r:
-            raise LookupError(f"result {owner_ref} not found")
+            raise UserLookupError("research.result_not_found", ref=owner_ref)
         return "hypothesis_result", r["id"], hyp_row(store, r["hypothesis_id"])
     if owner_kind == "finding":
         f = finding_row(store, owner_ref)
         return "finding", f["id"], f
-    raise ValueError("owner: result | finding")
+    raise UserError("research.owner")
 
 
 def set_interpretation(store: Store, owner_kind: str, owner_ref, sections: dict, author: str | None = None,
@@ -802,13 +826,13 @@ def set_interpretation(store: Store, owner_kind: str, owner_ref, sections: dict,
     kind, oid, parent = _owner(store, owner_kind, owner_ref)
     bad = set(sections or {}) - set(SECTIONS)
     if bad:
-        raise ValueError(f"unknown sections {sorted(bad)}; sections: {', '.join(SECTIONS)}")
+        raise UserError("research.unknown_sections", bad=sorted(bad), sections=', '.join(SECTIONS))
     sec = {k: _txt(sections.get(k)) for k in SECTIONS}
     if not any(sec.values()):
-        raise ValueError("an interpretation needs at least one section")
+        raise UserError("research.interpretation_needs_section")
     author = author or getattr(store, "actor", None) or "api"
     if source == "registered" and MODEL_AUTHORS.search(author):
-        raise PermissionError("interpretations are written by people or the session's Claude – never by a model or an importer")
+        raise UserPermissionError("research.interpretation_author")
     store.db.execute(f"INSERT INTO interpretation(owner_kind, owner_id, {', '.join(SECTIONS)}, author, at, source) "
                      f"VALUES (?,?,{', '.join('?' * len(SECTIONS))},?,?,?)", (kind, oid, *sec.values(), author, _now(), source))
     if kind == "hypothesis_result":
@@ -824,7 +848,7 @@ def set_interpretation(store: Store, owner_kind: str, owner_ref, sections: dict,
 
 def withdraw(store: Store, kind: str, ref, reason: str, actor: str | None = None) -> dict:
     if not (reason or "").strip():
-        raise ValueError("withdrawing needs a reason")
+        raise UserError("research.withdraw_needs_reason")
     if kind == "hypothesis":
         h = hyp_row(store, ref)
         store.db.execute("UPDATE hypothesis SET status = 'withdrawn', withdrawn_reason = ?, updated_at = ? WHERE id = ?",
@@ -849,19 +873,19 @@ def update_hypothesis(store: Store, ref, changes: dict, actor: str | None = None
     h = hyp_row(store, ref)
     bad = set(changes or {}) - set(H_EDITABLE)
     if bad or not changes:
-        raise ValueError(f"editable: {', '.join(H_EDITABLE)} (status changes through the actions)")
+        raise UserError("research.hypothesis_editable", fields=', '.join(H_EDITABLE))
     p = _prereg(store, h["id"])
     frozen = bool(p and p["frozen_at"])
     vals = {}
     for k, v in changes.items():
         if k in ("statement", "direction", "kind") and frozen:
-            raise PermissionError(f"{k} of {h['code']} is frozen with the pre-registration – record a deviation or revise")
+            raise UserPermissionError("research.field_frozen", field=k, item=h['code'])
         if k == "direction":
             v = norm_direction(v)
         elif k == "kind" and v not in KINDS:
-            raise ValueError(f"kind: {' | '.join(KINDS)}")
+            raise UserError("research.kind", kinds=' | '.join(KINDS))
         elif k == "visibility" and v not in ("public", "internal"):
-            raise ValueError("visibility: public | internal")
+            raise UserError("research.visibility")
         elif k == "tags":
             v = _j(_check_tags(store, v))
         elif k == "theory_refs":
@@ -869,7 +893,7 @@ def update_hypothesis(store: Store, ref, changes: dict, actor: str | None = None
         elif k == "project":
             v = _slug(v) if v else None
         elif k == "statement" and not (v or "").strip():
-            raise ValueError("statement cannot be empty")
+            raise UserError("research.statement_empty")
         vals[k] = v
     store.db.execute(f"UPDATE hypothesis SET {', '.join(f'{k} = ?' for k in vals)}, updated_at = ? WHERE id = ?",
                      (*vals.values(), _now(), h["id"]))
@@ -885,7 +909,7 @@ def revise(store: Store, ref, statement: str | None = None, reason: str | None =
     linked with relation 'revises'."""
     h = hyp_row(store, ref)
     if not (reason or "").strip():
-        raise ValueError("revising needs a reason")
+        raise UserError("research.revise_needs_reason")
     k = 2
     base = re.sub(r"-r\d+$", "", h["code"])
     while store.db.execute("SELECT 1 FROM hypothesis WHERE coalesce(series_id, 0) = ? AND code = ?",
@@ -894,7 +918,7 @@ def revise(store: Store, ref, statement: str | None = None, reason: str | None =
     allowed = {"title", "kind", "direction", "theory_refs", "tags", "prereg"}
     bad = set(fields) - allowed
     if bad:
-        raise ValueError(f"revise takes statement, reason and {', '.join(sorted(allowed))}")
+        raise UserError("research.revise_fields", fields=', '.join(sorted(allowed)))
     new = create_hypothesis(
         store, statement or h["statement"], code=f"{base}-r{k}", series=h["series_id"], kind=fields.get("kind") or h["kind"],
         title=fields.get("title") or h["title"], direction=fields.get("direction") or h["direction"],
@@ -921,26 +945,25 @@ def create_finding(store: Store, statement: str, code: str | None = None, series
                    **extra) -> dict:
     """An exploratory result without a prior hypothesis – qualitative or quantitative; always exploratory, never confirmed."""
     if set(extra) & F_FORBIDDEN:
-        raise ValueError("a finding is always exploratory: it has no verdict and can never be confirmed – derive a "
-                         "hypothesis from it (derive_hypothesis) and pre-register that one")
+        raise UserError("research.finding_no_verdict")
     if extra:
-        raise ValueError(f"unknown fields {sorted(extra)}")
+        raise UserError("research.unknown_fields", fields=sorted(extra))
     statement = (statement or "").strip()
     if not statement:
-        raise ValueError("a finding needs a statement")
+        raise UserError("research.finding_needs_statement")
     if kind not in KINDS:
-        raise ValueError(f"kind: {' | '.join(KINDS)}")
+        raise UserError("research.kind", kinds=' | '.join(KINDS))
     if strength is not None and strength not in STRENGTHS:
-        raise ValueError(f"strength: {' | '.join(STRENGTHS)}")
+        raise UserError("research.strength", strengths=' | '.join(STRENGTHS))
     if status not in FINDING_STATUSES or status == "withdrawn":
-        raise ValueError("status: draft | recorded")
+        raise UserError("research.finding_status_create")
     if visibility not in ("public", "internal"):
-        raise ValueError("visibility: public | internal")
+        raise UserError("research.visibility")
     s = series_row(store, series) if series not in (None, "") else None
     sid = s["id"] if s else None
     code = (code or "").strip() or _next_code(store, "finding", "F", sid, s["slug"] if s else None)
     if store.db.execute("SELECT 1 FROM finding WHERE coalesce(series_id, 0) = ? AND lower(code) = lower(?)", (sid or 0, code)).fetchone():
-        raise ValueError(f"finding {code} exists in this series")
+        raise UserError("research.finding_exists", item=code)
     now = _now()
     cur = store.db.execute(
         "INSERT INTO finding(code, series_id, kind, title, statement, strength, context, method, detail, theory_refs, status, "
@@ -964,20 +987,20 @@ F_EDITABLE = ("title", "statement", "strength", "context", "method", "detail", "
 def update_finding(store: Store, ref, changes: dict, actor: str | None = None) -> dict:
     f = finding_row(store, ref)
     if set(changes or {}) & F_FORBIDDEN:
-        raise ValueError("a finding is always exploratory and can never be confirmed – derive a hypothesis instead")
+        raise UserError("research.finding_never_confirmed")
     bad = set(changes or {}) - set(F_EDITABLE)
     if bad or not changes:
-        raise ValueError(f"editable: {', '.join(F_EDITABLE)}")
+        raise UserError("research.editable", fields=', '.join(F_EDITABLE))
     vals = {}
     for k, v in changes.items():
         if k == "status" and v not in ("draft", "recorded", "revised"):
-            raise ValueError("status: draft | recorded | revised (withdraw through action='withdraw')")
+            raise UserError("research.finding_status_update")
         if k == "strength" and v is not None and v not in STRENGTHS:
-            raise ValueError(f"strength: {' | '.join(STRENGTHS)}")
+            raise UserError("research.strength", strengths=' | '.join(STRENGTHS))
         if k == "kind" and v not in KINDS:
-            raise ValueError(f"kind: {' | '.join(KINDS)}")
+            raise UserError("research.kind", kinds=' | '.join(KINDS))
         if k == "visibility" and v not in ("public", "internal"):
-            raise ValueError("visibility: public | internal")
+            raise UserError("research.visibility")
         if k in ("context", "theory_refs"):
             v = _j(v or None)
         elif k == "tags":
@@ -1000,14 +1023,14 @@ def add_evidence(store: Store, owner, kind: str, ref: str | None = None, version
     o = str(owner)
     okind, oid, parent = _owner(store, "result" if o.startswith("result:") else "finding", o.removeprefix("result:"))
     if kind not in EVIDENCE_KINDS:
-        raise ValueError(f"evidence kind: {' | '.join(EVIDENCE_KINDS)}")
+        raise UserError("research.evidence_kind", kinds=' | '.join(EVIDENCE_KINDS))
     if kind == "quote":
         if not (quote or "").strip():
-            raise ValueError("a quote needs the quote text")
+            raise UserError("research.quote_needs_text")
         if not (speaker_role or "").strip():
-            raise ValueError("a quote needs speaker_role (role only, e.g. 'Pflegeleitung, Spital A' – never a private person's name)")
+            raise UserError("research.quote_needs_role")
     if kind in ("dataset", "observation", "document", "exhibit", "photo", "video") and not ref:
-        raise ValueError(f"evidence of kind {kind} needs ref (e.g. {kind}:12)")
+        raise UserError("research.evidence_needs_ref", kind=kind)
     if kind == "dataset" and ref and not version:
         refs = parse_dataset_refs(ref)
         if refs:
@@ -1033,9 +1056,9 @@ def add_evidence(store: Store, owner, kind: str, ref: str | None = None, version
 
 def _link_ids(store: Store, fk: str, fid: int, tk: str, tid: int, relation: str, note, actor) -> int | None:
     if relation not in RELATIONS:
-        raise ValueError(f"relation: {' | '.join(RELATIONS)}")
+        raise UserError("research.relation", relations=' | '.join(RELATIONS))
     if (fk, fid) == (tk, tid):
-        raise ValueError("a link needs two different items")
+        raise UserError("research.link_two_items")
     cur = store.db.execute("INSERT OR IGNORE INTO research_link(from_kind, from_id, to_kind, to_id, relation, note, created_by, "
                            "created_at) VALUES (?,?,?,?,?,?,?,?)", (fk, fid, tk, tid, relation, _txt(note), _actor(store, actor), _now()))
     if cur.rowcount:
@@ -1048,8 +1071,7 @@ def link(store: Store, from_ref, to_ref, relation: str, note: str | None = None,
     fk, f = _node(store, from_ref)
     tk, t = _node(store, to_ref)
     if relation == "derived_from" and fk == "finding" and tk == "hypothesis":
-        raise ValueError("a finding is not derived from a hypothesis test – record it as a finding of its own and link "
-                         "'extends' or 'contradicts'")
+        raise UserError("research.finding_not_derived")
     lid = _link_ids(store, fk, f["id"], tk, t["id"], relation, note, actor)
     _commit(store)
     return {"link": lid, "from": f"{fk}:{f['id']}", "to": f"{tk}:{t['id']}", "relation": relation,
@@ -1060,7 +1082,7 @@ def derive_hypothesis(store: Store, finding_ref, statement: str, actor: str | No
     """A hypothesis derived from a finding (status idea; the finding stays exploratory; link 'derived_from' kept)."""
     f = finding_row(store, finding_ref)
     if f["status"] == "withdrawn":
-        raise ValueError(f"finding {f['code']} is withdrawn")
+        raise UserError("research.finding_withdrawn", item=f['code'])
     fields.setdefault("series", f["series_id"])
     fields.setdefault("project", f["project"])
     fields.setdefault("theory_refs", _l(f["theory_refs"]))
@@ -1092,12 +1114,12 @@ def _flags_h(store: Store, h, ctx, results=None, prereg=None) -> list[dict]:
     flags = []
 
     def add(name, detail=None):
-        flags.append({"flag": name, "label": LABELS["flag"][name], **({"detail": detail} if detail else {})})
+        flags.append({"flag": name, "label": _label("flag", name), **({"detail": detail} if detail else {})})
     cur = results[0] if results else None
     if cur is not None and h["status"] not in ("withdrawn",):
         state = interpretation_state(dict(_interp(store, "hypothesis_result", cur["id"]) or {}))
         if state != "complete":
-            add("interpretation_missing", LABELS["interpretation"][state])
+            add("interpretation_missing", _label("interpretation", state))
         stale = _dataset_stale(_l(cur["inputs"], []), ctx)
         if stale:
             add("data_newer_than_result", stale)
@@ -1109,7 +1131,7 @@ def _flags_h(store: Store, h, ctx, results=None, prereg=None) -> list[dict]:
         add("prereg_missing")
     if p and p["frozen_at"]:
         if p["time_source"] == "unknown":
-            add("prereg_time_unknown", "importiert ohne Zeitstempel")
+            add("prereg_time_unknown", i18n.tr("research.imported_without_timestamp"))
         else:
             # sample/pilot runs may carry their own earlier pre-registration – only full runs are compared
             full = [r["at"] for r in results if not r["sample_run"]]
@@ -1137,8 +1159,8 @@ def _brief_h(store: Store, h, ctx) -> dict:
     istate = interpretation_state(dict(_interp(store, "hypothesis_result", cur["id"]) or {})) if cur else None
     return {"type": "hypothesis", "id": h["id"], "ref": f"hypothesis:{h['id']}", "code": h["code"], "title": h["title"],
             "statement": h["statement"], "kind": h["kind"], "direction": h["direction"], "status": h["status"],
-            "status_label": LABELS["status"][h["status"]], "series": s["slug"] if s else None,
-            "verdict": cur["verdict"] if cur else None, "verdict_label": LABELS["verdict"][cur["verdict"]] if cur else None,
+            "status_label": _label("status", h["status"]), "series": s["slug"] if s else None,
+            "verdict": cur["verdict"] if cur else None, "verdict_label": _label("verdict", cur["verdict"]) if cur else None,
             "sample_run": bool(cur["sample_run"]) if cur else None, "results": len(results),
             "interpretation_state": istate, "preregistered_at": p["frozen_at"] if p and p["frozen_at"] else None,
             "theory_refs": _l(h["theory_refs"], []), "visibility": h["visibility"], "project": h["project"],
@@ -1151,8 +1173,8 @@ def _flags_f(store: Store, f) -> list[dict]:
     if f["status"] != "withdrawn":
         state = interpretation_state(dict(_interp(store, "finding", f["id"]) or {}))
         if state != "complete":
-            flags.append({"flag": "interpretation_missing", "label": LABELS["flag"]["interpretation_missing"],
-                          "detail": LABELS["interpretation"][state]})
+            flags.append({"flag": "interpretation_missing", "label": _label("flag", "interpretation_missing"),
+                          "detail": _label("interpretation", state)})
     return flags
 
 
@@ -1160,7 +1182,7 @@ def _brief_f(store: Store, f, ctx) -> dict:
     s = ctx["series"].get(f["series_id"])
     return {"type": "finding", "id": f["id"], "ref": f"finding:{f['id']}", "code": f["code"], "title": f["title"],
             "statement": f["statement"], "kind": f["kind"], "strength": f["strength"], "status": f["status"],
-            "status_label": LABELS["finding_status"][f["status"]], "series": s["slug"] if s else None, "exploratory": True,
+            "status_label": _label("finding_status", f["status"]), "series": s["slug"] if s else None, "exploratory": True,
             "interpretation_state": interpretation_state(dict(_interp(store, "finding", f["id"]) or {})),
             "theory_refs": _l(f["theory_refs"], []), "visibility": f["visibility"], "project": f["project"],
             "source": f["source"], "flags": [x["flag"] for x in _flags_f(store, f)], "updated_at": f["updated_at"]}
@@ -1174,7 +1196,7 @@ def _evidence(store: Store, okind: str, oid: int) -> list[dict]:
 def _interp_out(store: Store, okind: str, oid: int) -> dict:
     rows = store.db.execute("SELECT * FROM interpretation WHERE owner_kind = ? AND owner_id = ? ORDER BY id DESC", (okind, oid)).fetchall()
     cur = dict(rows[0]) if rows else None
-    return {"state": interpretation_state(cur), "state_label": LABELS["interpretation"][interpretation_state(cur)],
+    return {"state": interpretation_state(cur), "state_label": _label("interpretation", interpretation_state(cur)),
             "current": {k: cur[k] for k in (*SECTIONS, "author", "at", "source")} if cur else None,
             "versions": [{"id": r["id"], "author": r["author"], "at": r["at"], "state": interpretation_state(dict(r))} for r in rows]}
 
@@ -1186,7 +1208,7 @@ def _links(store: Store, kind: str, iid: int) -> list[dict]:
         outgoing = r["from_kind"] == kind and r["from_id"] == iid
         ok, oid = (r["to_kind"], r["to_id"]) if outgoing else (r["from_kind"], r["from_id"])
         o = store.db.execute(f"SELECT code, title, statement, status FROM {ok} WHERE id = ?", (oid,)).fetchone()
-        out.append({"relation": r["relation"], "relation_label": LABELS["relation"][r["relation"]],
+        out.append({"relation": r["relation"], "relation_label": _label("relation", r["relation"]),
                     "direction": "out" if outgoing else "in", "note": r["note"],
                     "other": {"type": ok, "ref": f"{ok}:{oid}", "id": oid, "code": o["code"] if o else None,
                               "title": (o["title"] or o["statement"][:120]) if o else None, "status": o["status"] if o else None}})
@@ -1219,7 +1241,7 @@ def _lineage(store: Store, cur) -> dict:
         return {"nodes": [], "edges": []}
     nodes, edges = [], []
     rid = f"result:{cur['id']}"
-    nodes.append({"id": rid, "kind": "result", "label": LABELS["verdict"][cur["verdict"]], "verdict": cur["verdict"]})
+    nodes.append({"id": rid, "kind": "result", "label": _label("verdict", cur["verdict"]), "verdict": cur["verdict"]})
     scripts = _l(cur["scripts"], [])
     for s in scripts:
         nodes.append({"id": f"script:{s.get('path')}", "kind": "script", "label": Path(str(s.get("path"))).name,
@@ -1251,7 +1273,7 @@ def _lineage(store: Store, cur) -> dict:
 def _result_out(store: Store, r) -> dict:
     out = {k: r[k] for k in ("id", "verdict", "effect", "estimate", "ci_low", "ci_high", "ci_text", "unit", "n", "n_text",
                              "robustness", "caveats", "method_doc", "run_log", "environment", "partial_data", "at", "by", "source")}
-    out.update({"ref": f"result:{r['id']}", "verdict_label": LABELS["verdict"][r["verdict"]], "sample_run": bool(r["sample_run"]),
+    out.update({"ref": f"result:{r['id']}", "verdict_label": _label("verdict", r["verdict"]), "sample_run": bool(r["sample_run"]),
                 "skipped": bool(r["skipped"]), "scripts": _l(r["scripts"], []), "inputs": _l(r["inputs"], []),
                 "outputs": _l(r["outputs"], []), "measures": _l(r["measures"]),
                 "evidence": _evidence(store, "hypothesis_result", r["id"]),
@@ -1262,7 +1284,7 @@ def _result_out(store: Store, r) -> dict:
 def get_hypothesis(store: Store, ref, include_internal: bool = True, project: str | None = None, series=None) -> dict:
     h = hyp_row(store, ref, series)
     if not _visible(h, include_internal, project):
-        raise PermissionError(f"hypothesis {h['code']} is internal; pass include_internal=true or its project")
+        raise UserPermissionError("research.hypothesis_internal", item=h['code'])
     ctx = _ctx(store)
     results = _results(store, h["id"])
     p = _prereg(store, h["id"])
@@ -1277,7 +1299,7 @@ def get_hypothesis(store: Store, ref, include_internal: bool = True, project: st
             pre["sha_ok"] = hashlib.sha256(canonical_prereg(h["code"], dict(p)).encode()).hexdigest() == p["sha256"]
             pre["missing"] = _missing_prereg(dict(p))
         pre["effective"] = effective_prereg(store, h["id"])
-    devs = [dict(d) | {"timing_label": LABELS["timing"][d["timing"]]} for d in store.db.execute(
+    devs = [dict(d) | {"timing_label": _label("timing", d["timing"])} for d in store.db.execute(
         "SELECT * FROM hypothesis_deviation WHERE hypothesis_id = ? ORDER BY id", (h["id"],))]
     cur = results[0] if results else None
     fnd = store.db.execute("SELECT id, code, title, statement FROM finding WHERE id = ?", (h["derived_from_finding"],)).fetchone() \
@@ -1288,8 +1310,8 @@ def get_hypothesis(store: Store, ref, include_internal: bool = True, project: st
     theory = _l(h["theory_refs"], [])
     return {
         "type": "hypothesis", "id": h["id"], "ref": f"hypothesis:{h['id']}", "code": h["code"], "title": h["title"],
-        "statement": h["statement"], "kind": h["kind"], "kind_label": LABELS["kind"][h["kind"]], "direction": h["direction"],
-        "status": h["status"], "status_label": LABELS["status"][h["status"]], "visibility": h["visibility"],
+        "statement": h["statement"], "kind": h["kind"], "kind_label": _label("kind", h["kind"]), "direction": h["direction"],
+        "status": h["status"], "status_label": _label("status", h["status"]), "visibility": h["visibility"],
         "published_in": h["published_in"], "project": h["project"], "tags": _l(h["tags"], {}), "aliases": _l(h["aliases"], []),
         "series": _series_brief(s), "theory_refs": theory, "theory_cards": _theory_cards(store, h["series_id"], theory),
         "source": h["source"], "imported_partial": bool(h["imported_partial"]), "meta": _l(h["meta"], {}),
@@ -1308,14 +1330,14 @@ def get_hypothesis(store: Store, ref, include_internal: bool = True, project: st
         "interpretation_state": (interpretation_state(dict(_interp(store, "hypothesis_result", cur["id"]) or {})) if cur else None),
         "links": _links(store, "hypothesis", h["id"]), "flags": _flags_h(store, h, ctx, results, p),
         "lineage": _lineage(store, cur), "history": _history(store, "hypothesis", h["id"]),
-        "portal": portal_url("hypothesis", h["id"]), "labels": {"section": LABELS["section"]},
+        "portal": portal_url("hypothesis", h["id"]), "labels": {"section": i18n.resolve(LABELS["section"])},
     }
 
 
 def get_finding(store: Store, ref, include_internal: bool = True, project: str | None = None, series=None) -> dict:
     f = finding_row(store, ref, series)
     if not _visible(f, include_internal, project):
-        raise PermissionError(f"finding {f['code']} is internal; pass include_internal=true or its project")
+        raise UserPermissionError("research.finding_internal", item=f['code'])
     ctx = _ctx(store)
     s = ctx["series"].get(f["series_id"])
     theory = _l(f["theory_refs"], [])
@@ -1323,9 +1345,10 @@ def get_finding(store: Store, ref, include_internal: bool = True, project: str |
         "SELECT id, code, status, coalesce(title, substr(statement, 1, 120)) FROM hypothesis WHERE derived_from_finding = ?", (f["id"],))]
     return {
         "type": "finding", "id": f["id"], "ref": f"finding:{f['id']}", "code": f["code"], "title": f["title"],
-        "statement": f["statement"], "kind": f["kind"], "kind_label": LABELS["kind"][f["kind"]], "strength": f["strength"],
-        "strength_label": LABELS["strength"].get(f["strength"]), "context": _l(f["context"], {}), "method": f["method"],
-        "detail": f["detail"], "status": f["status"], "status_label": LABELS["finding_status"][f["status"]],
+        "statement": f["statement"], "kind": f["kind"], "kind_label": _label("kind", f["kind"]), "strength": f["strength"],
+        "strength_label": _label("strength", f["strength"]) if f["strength"] in LABELS["strength"] else None,
+        "context": _l(f["context"], {}), "method": f["method"],
+        "detail": f["detail"], "status": f["status"], "status_label": _label("finding_status", f["status"]),
         "exploratory": True, "visibility": f["visibility"], "published_in": f["published_in"], "project": f["project"],
         "tags": _l(f["tags"], {}), "aliases": _l(f["aliases"], []), "series": _series_brief(s), "theory_refs": theory,
         "theory_cards": _theory_cards(store, f["series_id"], theory), "source": f["source"],
@@ -1333,7 +1356,7 @@ def get_finding(store: Store, ref, include_internal: bool = True, project: str |
         "updated_at": f["updated_at"], "evidence": _evidence(store, "finding", f["id"]),
         "interpretation": _interp_out(store, "finding", f["id"]), "derived_hypotheses": derived,
         "links": _links(store, "finding", f["id"]), "flags": _flags_f(store, f), "history": _history(store, "finding", f["id"]),
-        "portal": portal_url("finding", f["id"]), "labels": {"section": LABELS["section"]},
+        "portal": portal_url("finding", f["id"]), "labels": {"section": i18n.resolve(LABELS["section"])},
     }
 
 
@@ -1352,7 +1375,8 @@ def _index_h(store: Store, hid: int) -> None:
     for d in store.db.execute("SELECT field, after, reason FROM hypothesis_deviation WHERE hypothesis_id = ?", (hid,)):
         parts += list(d)
     for r in store.db.execute("SELECT * FROM hypothesis_result WHERE hypothesis_id = ? AND duplicate_of IS NULL", (hid,)):
-        parts += [r["verdict"].replace("_", " "), LABELS["verdict"][r["verdict"]], r["effect"], r["robustness"], r["caveats"],
+        parts += [r["verdict"].replace("_", " "), _label("verdict", r["verdict"], i18n.DEFAULT),   # the stored index stays German
+                  r["effect"], r["robustness"], r["caveats"],
                   r["method_doc"], r["inputs"]]
         i = _interp(store, "hypothesis_result", r["id"])
         if i:
@@ -1492,7 +1516,7 @@ def board(store: Store, include_internal: bool = True, project: str | None = Non
             by[s["id"]] = {"slug": s["slug"], "title": s["title"], "project": s["project"], "visibility": s["visibility"],
                            "counts": {k: 0 for k in STATUSES}, "verdicts": {k: 0 for k in VERDICTS}, "hypotheses": 0,
                            "findings": 0, "interpretation_missing": 0, "imported_partial": 0}
-    none = {"slug": None, "title": "ohne Serie", "project": None, "visibility": "internal", "counts": {k: 0 for k in STATUSES},
+    none = {"slug": None, "title": i18n.tr("research.no_series"), "project": None, "visibility": "internal", "counts": {k: 0 for k in STATUSES},
             "verdicts": {k: 0 for k in VERDICTS}, "hypotheses": 0, "findings": 0, "interpretation_missing": 0, "imported_partial": 0}
     cur = {r[0]: r for r in store.db.execute(
         "SELECT r.hypothesis_id, r.verdict, r.id, (SELECT count(*) FROM interpretation i WHERE i.owner_kind = 'hypothesis_result' "
@@ -1622,7 +1646,7 @@ def sidebar_stats(store: Store, include_internal: bool = True, project: str | No
 def overview(store: Store, include_internal: bool = True, project: str | None = None) -> dict:
     """GET /api/research: board + worklist + evidence map + stats + labels."""
     return {"board": board(store, include_internal, project), "worklist": worklist(store, include_internal, project),
-            "evidence_map": evidence_map(store, include_internal, project), "stats": stats(store), "labels": LABELS}
+            "evidence_map": evidence_map(store, include_internal, project), "stats": stats(store), "labels": i18n.resolve(LABELS)}
 
 
 def research_for_dataset(store: Store, did: int, include_internal: bool = True, project: str | None = None) -> list[dict]:
@@ -1641,7 +1665,7 @@ def research_for_dataset(store: Store, did: int, include_internal: bool = True, 
             used = next((x.get("version") for x in _l(cur["inputs"], []) if x.get("ref") == f"dataset:{did}"), None)
         out.append({"type": "hypothesis", "ref": f"hypothesis:{h['id']}", "id": h["id"], "code": h["code"],
                     "title": h["title"] or h["statement"][:140], "status": h["status"],
-                    "verdict": cur["verdict"] if cur else None, "verdict_label": LABELS["verdict"][cur["verdict"]] if cur else None,
+                    "verdict": cur["verdict"] if cur else None, "verdict_label": _label("verdict", cur["verdict"]) if cur else None,
                     "version": used})
     for f in store.db.execute("SELECT f.* FROM finding f WHERE EXISTS (SELECT 1 FROM research_evidence e WHERE e.owner_kind = "
                               "'finding' AND e.owner_id = f.id AND e.ref = ?) ORDER BY f.id", (f"dataset:{did}",)):

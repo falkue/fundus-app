@@ -2,7 +2,9 @@
  * The one graphic of the "Forschung" view: a small interval plot for a result with numbers – estimate, 95 % interval
  * and the zero line, one colour, no frame. Shown only when the result carries estimate and interval as numbers.
  */
+// i18n: done
 import { svgEl } from '../lib/dom.js';
+import { t } from '../lib/i18n.js';
 import { num, responsive } from './forschung-lib.js';
 
 const T = (x, y, text, attrs = {}) => svgEl('text', { x, y, ...attrs }, text);
@@ -23,7 +25,7 @@ export function intervalPlot(rows) {
     const xs = (v) => x0 + ((v - lo) / (hi - lo)) * (x1 - x0);
     const yAxis = top + usable.length * rowH;
     const s = svgEl('svg', { class: 'fo-plot__svg', viewBox: `0 0 ${w} ${H}`, width: w, height: H, role: 'img',
-      'aria-label': usable.map((r) => `${r.label}: ${num(r.estimate)}, Intervall ${num(r.ci_low)} bis ${num(r.ci_high)}`).join('; ') });
+      'aria-label': usable.map((r) => t('forschung.plot.aria', { label: r.label, est: num(r.estimate), lo: num(r.ci_low), hi: num(r.ci_high) })).join('; ') });
     s.append(svgEl('line', { x1: xs(0), x2: xs(0), y1: top - 4, y2: yAxis, class: 'fo-plot__zero' }),
       svgEl('line', { x1: x0, x2: x1, y1: yAxis, y2: yAxis, class: 'fo-plot__axis' }),
       T(xs(0), yAxis + 16, '0', { class: 'fo-plot__t', 'text-anchor': 'middle' }));

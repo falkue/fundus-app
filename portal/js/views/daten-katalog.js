@@ -7,16 +7,20 @@
  * den Inspector (daten-inspektor.js, Einzelheiten erst dann vom Server), Doppelklick den Steckbrief. Tasten J/K, Enter, Esc.
  * Alles Filtern und Sortieren läuft im Browser über die schlanke Liste (GET /api/datasets/catalog?slim=1).
  */
+// i18n: done
 import { el, svgEl, emptyNote, segmented, badge } from '../lib/dom.js';
 import * as fmt from '../lib/fmt.js';
+import { t, tn, locale, collator } from '../lib/i18n.js';
 import { arr, kids, hp, api, loadCatalog, FACETS, facetLabel, facetOrder, badges, figures, periodText, compact, put, isText, DUE } from './daten-lib.js';
 import * as inspector from './daten-inspektor.js';
 
 const SORTS = [
-  { value: 'relevant', label: 'Relevanz' }, { value: 'new', label: 'Neueste zuerst' }, { value: 'big', label: 'Grösste zuerst' },
-  { value: 'used', label: 'Zuletzt genutzt' }, { value: 'due', label: 'Update fällig zuerst' }, { value: 'title', label: 'Titel A–Z' },
-  { value: 'publisher', label: 'Herausgeber A–Z' }, { value: 'period', label: 'Zeitraum, früheste zuerst' }, { value: 'rows', label: 'Meiste Zeilen' },
-  { value: 'uses', label: 'Meiste Nutzungen (30 Tage)' }];
+  { value: 'relevant', label: t('daten.sort.relevant') }, { value: 'new', label: t('common.sort.created_desc') }, { value: 'big', label: t('daten.sort.big') },
+  { value: 'used', label: t('daten.sort.used') }, { value: 'due', label: t('daten.sort.due') }, { value: 'title', label: t('daten.sort.title') },
+  { value: 'publisher', label: t('daten.sort.publisher') }, { value: 'period', label: t('daten.sort.period') }, { value: 'rows', label: t('daten.sort.rows') },
+  { value: 'uses', label: t('daten.sort.uses') }];
+const pubCollator = new Intl.Collator(locale, { sensitivity: 'base' });
+const labelCollator = new Intl.Collator(locale);
 const PAGE = 60;
 const ASC = new Set(['title', 'publisher', 'period']);   // natürliche Richtung aufsteigend
 const DUE_RANK = { overdue: 3, never_checked: 2, stale_check: 1 };
@@ -38,13 +42,13 @@ export function render(root, ctx, alive) {
 
   const kline = el('div.dk-kline');
   const kpis = el('div.dk-kpis', { hidden: !kpiOpen });
-  const inspBox = el('aside.dk-insp', { 'aria-label': 'Datensatz im Detail', hidden: true });
-  const q = el('input.input.dk-q', { type: 'search', placeholder: 'Suchen – Thema, Spalte, Herausgeber, dataset:123 …', value: st.q, 'aria-label': 'Datensätze suchen' });
-  const sort = el('select.input.dk-sort', { 'aria-label': 'Sortierung' }, SORTS.map((s) => el('option', { value: s.value }, s.label)));
+  const inspBox = el('aside.dk-insp', { 'aria-label': t('daten.catalog.inspector_aria'), hidden: true });
+  const q = el('input.input.dk-q', { type: 'search', placeholder: t('daten.catalog.search_ph'), value: st.q, 'aria-label': t('daten.catalog.search_aria') });
+  const sort = el('select.input.dk-sort', { 'aria-label': t('daten.catalog.sort_aria') }, SORTS.map((s) => el('option', { value: s.value }, s.label)));
   sort.value = st.sort;
-  const view = segmented([{ value: 'cards', label: 'Karten' }, { value: 'table', label: 'Tabelle' }], st.view, (v) => { st.view = v; st.limit = PAGE; draw(); }, 'Darstellung');
-  const fbtn = el('button.btn.dk-fbtn', { type: 'button', 'aria-expanded': 'false', 'aria-controls': 'dk-facets' }, 'Filter');
-  const facets = el('aside.dk-facets#dk-facets', { 'aria-label': 'Filter' });
+  const view = segmented([{ value: 'cards', label: t('daten.catalog.cards') }, { value: 'table', label: t('common.chart.table') }], st.view, (v) => { st.view = v; st.limit = PAGE; draw(); }, t('common.chart.mode'));
+  const fbtn = el('button.btn.dk-fbtn', { type: 'button', 'aria-expanded': 'false', 'aria-controls': 'dk-facets' }, t('daten.filters.button'));
+  const facets = el('aside.dk-facets#dk-facets', { 'aria-label': t('daten.filters.button') });
   const backdrop = el('div.dk-backdrop', { hidden: true });
   const info = el('div.dk-info', { 'aria-live': 'polite' });
   const results = el('div.dk-results');
@@ -93,13 +97,13 @@ export function render(root, ctx, alive) {
       st.cat = cat;
       for (const d of arr(cat.datasets)) d._fv ??= Object.fromEntries(FACETS.map((f) => [f.key, f.of(d)]));
       legacy.hidden = !cat.legacy;
-      legacy.textContent = cat.legacy ? 'Der Fundus-Server liefert den Katalog noch im alten Format: Nutzung, Lebenszyklus, Referenzen und Prüfsummen erscheinen nach dem nächsten Neustart des Servers.' : '';
+      legacy.textContent = cat.legacy ? t('daten.catalog.legacy') : '';
       drawKpis();
       draw();
-      ctx.setStatus?.('ok', `verbunden · ${fmt.int(arr(cat.datasets).length)} Datensätze`);
+      ctx.setStatus?.('ok', t('common.conn.connected_with', { what: t('daten.count.datasets_all', { n: fmt.int(arr(cat.datasets).length), count: arr(cat.datasets).length }) }));
       if (st.q) serverSearch();
       if (st.pick && st.view === 'table') pick(st.pick, false);
-    } catch (e) { put(results, el('div.alert.alert--error', `Katalog nicht ladbar: ${e.message}`)); }
+    } catch (e) { put(results, el('div.alert.alert--error', t('daten.catalog.not_loadable', { msg: e.message }))); }
   }
 
   // ---- Kennzahlen: eine Zeile, ausklappbar zu Kacheln
@@ -113,17 +117,17 @@ export function render(root, ctx, alive) {
       return node;
     };
     const only = (key, v) => () => { st.sel = { [key]: new Set([v]) }; st.q = ''; q.value = ''; st.limit = PAGE; draw(); };
-    const more = el('button.dk-kline__more', { type: 'button', 'aria-expanded': String(kpiOpen) }, kpiOpen ? 'Kennzahlen einklappen ▴' : 'Kennzahlen ausklappen ▾');
+    const more = el('button.dk-kline__more', { type: 'button', 'aria-expanded': String(kpiOpen) }, kpiOpen ? t('daten.kline.collapse') : t('daten.kline.expand'));
     more.addEventListener('click', () => { kpiOpen = !kpiOpen; kpis.hidden = !kpiOpen; drawKline(); });
-    const askBtn = el('button.dk-kline__more', { type: 'button', 'aria-expanded': String(ask.open) }, 'Frage an den Bestand');
+    const askBtn = el('button.dk-kline__more', { type: 'button', 'aria-expanded': String(ask.open) }, t('daten.ask.title'));
     askBtn.addEventListener('click', () => { ask.open = !ask.open; });
     put(kline,
-      item(s.datasets, s.datasets === 1 ? 'Datensatz' : 'Datensätze'),
-      item(s.internal, 'intern', { onClick: only('visibility', 'internal'), title: 'Nur interne zeigen' }),
-      item(s.update_due, 'Update fällig', { onClick: only('state', 'update_due'), tone: s.update_due ? 'warn' : null, title: 'Neue Ausgabe erschienen oder erwartet – nur diese zeigen' }),
-      item(arr(st.cat.datasets).filter((d) => d.uses_30d > 0).length, 'in 30 Tagen abgefragt', { onClick: only('state', 'used'), title: 'In den letzten 30 Tagen von Sessions genutzt' }),
-      s.evicted ? item(s.evicted, 'ausgelagert (anforderbar)', { onClick: only('holding', 'evicted'), title: 'Rohdaten ausgelagert – Metadaten und Stichprobe vorhanden, Daten auf Anfrage' }) : null,
-      s.texts ? item(s.texts, 'Texte mit Fassungen', { onClick: only('kind', 'text') }) : null,
+      item(s.datasets, t('daten.kline.datasets', { count: s.datasets })),
+      item(s.internal, t('common.visibility.internal'), { onClick: only('visibility', 'internal'), title: t('daten.kline.only_internal') }),
+      item(s.update_due, t('daten.kline.update_due'), { onClick: only('state', 'update_due'), tone: s.update_due ? 'warn' : null, title: t('daten.kline.due_title') }),
+      item(arr(st.cat.datasets).filter((d) => d.uses_30d > 0).length, t('daten.kline.used'), { onClick: only('state', 'used'), title: t('daten.kline.used_title') }),
+      s.evicted ? item(s.evicted, t('daten.holding.evicted'), { onClick: only('holding', 'evicted'), title: t('daten.tip.evicted') }) : null,
+      s.texts ? item(s.texts, t('daten.label.texts'), { onClick: only('kind', 'text') }) : null,
       el('span.bl-grow'), askBtn, more);
   }
   function drawKpis() {
@@ -131,35 +135,35 @@ export function render(root, ctx, alive) {
     const s = st.cat.stats ?? {};
     const stored = (s.bytes_original ?? 0) + (s.bytes_parquet ?? 0);
     const tile = (label, value, foot, opts = {}) => {
-      const t = el(opts.onClick ? 'button.kpi.dk-kpi' : 'div.kpi.kpi--static.dk-kpi', { type: opts.onClick ? 'button' : null, title: opts.title ?? null },
+      const node = el(opts.onClick ? 'button.kpi.dk-kpi' : 'div.kpi.kpi--static.dk-kpi', { type: opts.onClick ? 'button' : null, title: opts.title ?? null },
         el('span.kpi__label', label), el('span.kpi__value', value), foot ? el('span.kpi__foot', foot) : null);
-      if (opts.tone) t.classList.add(`dk-kpi--${opts.tone}`);
-      if (opts.onClick) t.addEventListener('click', opts.onClick);
-      return t;
+      if (opts.tone) node.classList.add(`dk-kpi--${opts.tone}`);
+      if (opts.onClick) node.addEventListener('click', opts.onClick);
+      return node;
     };
     const filterState = (v) => () => { st.sel = { state: new Set([v]) }; st.q = ''; q.value = ''; st.limit = PAGE; draw(); results.scrollIntoView({ block: 'start', behavior: 'smooth' }); };
     put(kpis, 
-      tile('Datensätze', fmt.int(s.datasets), s.internal != null ? `davon ${fmt.int(s.internal)} intern` : null),
-      tile('Tabellen', fmt.int(s.tables), s.references ? `${fmt.int(s.references)} ${s.references === 1 ? 'Referenz' : 'Referenzen'} ohne Tabellen` : null),
-      tile('Zeilen', compact(s.rows), null, { title: `${fmt.int(s.rows)} Zeilen` }),
-      tile('Speicher', s.bytes_original != null ? fmt.bytes(stored) : '–',
-        kids(s.bytes_parquet != null ? `Original ${fmt.bytes(s.bytes_original)} + Parquet ${fmt.bytes(s.bytes_parquet)}` : null,
-          s.bytes_reference ? `Referenzen ${fmt.bytes(s.bytes_reference)}` : null).join(' · ') || null),
-      s.texts != null ? tile('Texte mit Fassungen', fmt.int(s.texts), 'Gesetze, Leitlinien, Policies',
-        s.texts ? { onClick: () => { st.sel = { kind: new Set(['text']) }; st.q = ''; q.value = ''; st.limit = PAGE; draw(); results.scrollIntoView({ block: 'start', behavior: 'smooth' }); }, title: 'Im Katalog zeigen' } : {}) : null,
-      tile('Update fällig', fmt.int(s.update_due), 'neue Ausgabe erschienen oder erwartet', { onClick: filterState('update_due'), tone: s.update_due ? 'warn' : null, title: 'Im Katalog zeigen' }),
-      tile('Ruhend', s.dormant != null ? fmt.int(s.dormant) : '–', '90 Tage nicht genutzt', s.dormant != null ? { onClick: filterState('dormant'), title: 'Im Katalog zeigen' } : {}),
-      tile('Nutzungen', s.uses_30d != null ? fmt.int(s.uses_30d) : '–', 'in den letzten 30 Tagen', s.uses_30d ? { onClick: () => { st.sort = 'uses'; sort.value = 'uses'; draw(); }, title: 'Nach Nutzung sortieren' } : {}));
+      tile(t('daten.kpi.datasets'), fmt.int(s.datasets), s.internal != null ? t('daten.kpi.of_which_internal', { n: fmt.int(s.internal) }) : null),
+      tile(t('daten.kpi.tables'), fmt.int(s.tables), s.references ? t('daten.kpi.references_no_tables', { n: fmt.int(s.references), count: s.references }) : null),
+      tile(t('daten.kpi.rows'), compact(s.rows), null, { title: t('daten.count.rows_all', { n: fmt.int(s.rows), count: s.rows }) }),
+      tile(t('daten.kpi.storage'), s.bytes_original != null ? fmt.bytes(stored) : '–',
+        kids(s.bytes_parquet != null ? t('daten.kpi.storage_split', { orig: fmt.bytes(s.bytes_original), parquet: fmt.bytes(s.bytes_parquet) }) : null,
+          s.bytes_reference ? t('daten.kpi.storage_refs', { size: fmt.bytes(s.bytes_reference) }) : null).join(' · ') || null),
+      s.texts != null ? tile(t('daten.label.texts'), fmt.int(s.texts), t('daten.kpi.texts_foot'),
+        s.texts ? { onClick: () => { st.sel = { kind: new Set(['text']) }; st.q = ''; q.value = ''; st.limit = PAGE; draw(); results.scrollIntoView({ block: 'start', behavior: 'smooth' }); }, title: t('daten.kpi.show_in_catalogue') } : {}) : null,
+      tile(t('daten.due.update_due'), fmt.int(s.update_due), t('daten.kpi.due_foot'), { onClick: filterState('update_due'), tone: s.update_due ? 'warn' : null, title: t('daten.kpi.show_in_catalogue') }),
+      tile(t('daten.kpi.dormant'), s.dormant != null ? fmt.int(s.dormant) : '–', t('daten.tip.dormant'), s.dormant != null ? { onClick: filterState('dormant'), title: t('daten.kpi.show_in_catalogue') } : {}),
+      tile(t('daten.kpi.uses'), s.uses_30d != null ? fmt.int(s.uses_30d) : '–', t('daten.kpi.uses_foot'), s.uses_30d ? { onClick: () => { st.sort = 'uses'; sort.value = 'uses'; draw(); }, title: t('daten.kpi.sort_by_use') } : {}));
   }
 
   // ---- Filtern
   function textScore(d, tokens) {
     if (!tokens.length) return 1;
     let score = 0;
-    for (const t of tokens) {
-      if (t.startsWith('dataset:')) { if (d.ref !== t) return 0; score += 50; continue; }
-      if (!d._hay.includes(t)) return 0;
-      score += d._title.includes(t) ? (d._title.startsWith(t) ? 6 : 4) : 1;
+    for (const tok of tokens) {
+      if (tok.startsWith('dataset:')) { if (d.ref !== tok) return 0; score += 50; continue; }
+      if (!d._hay.includes(tok)) return 0;
+      score += d._title.includes(tok) ? (d._title.startsWith(tok) ? 6 : 4) : 1;
     }
     return score;
   }
@@ -190,8 +194,8 @@ export function render(root, ctx, alive) {
       big: (a, b) => (b.bytes ?? 0) - (a.bytes ?? 0),
       used: (a, b) => String(b.last_used ?? '').localeCompare(String(a.last_used ?? '')),
       due: (a, b) => (DUE_RANK[b.update_due] ?? 0) - (DUE_RANK[a.update_due] ?? 0) || String(a.next_expected ?? '9').localeCompare(String(b.next_expected ?? '9')),
-      title: (a, b) => String(a.title).localeCompare(String(b.title), 'de', { sensitivity: 'base', numeric: true }),
-      publisher: (a, b) => String(a.publisher_group ?? '￿').localeCompare(String(b.publisher_group ?? '￿'), 'de', { sensitivity: 'base' }),
+      title: (a, b) => collator.compare(String(a.title), String(b.title)),
+      publisher: (a, b) => pubCollator.compare(String(a.publisher_group ?? '￿'), String(b.publisher_group ?? '￿')),
       period: (a, b) => (a.period_from ?? 9999) - (b.period_from ?? 9999) || (a.period_to ?? 9999) - (b.period_to ?? 9999),
       rows: (a, b) => (b.rows ?? 0) - (a.rows ?? 0),
       uses: (a, b) => (b.uses_30d ?? 0) - (a.uses_30d ?? 0) || String(b.last_used ?? '').localeCompare(String(a.last_used ?? '')),
@@ -224,22 +228,22 @@ export function render(root, ctx, alive) {
     st.shown = list;
     st.cursor = list.findIndex((d) => d.id === st.pick);
     if (!shown.length) {
-      put(results, emptyNote(st.removed ? 'Nichts gelöscht.' : arr(st.cat.datasets).length ? 'Kein Datensatz passt zu Suche und Filtern.' : 'Noch keine Datensätze. „Hochladen …“ oder in einer Claude-Session mit fundus_dataset_add.'));
+      put(results, emptyNote(st.removed ? t('daten.empty.none_deleted') : arr(st.cat.datasets).length ? t('daten.empty.no_match') : t('daten.empty.no_datasets')));
       return;
     }
     const more = shown.length > list.length ? el('div.row.dk-more',
-      el('button.btn', { type: 'button', on: { click: () => { st.limit += PAGE; draw(); } } }, `Weitere ${Math.min(PAGE, shown.length - list.length)} anzeigen`),
-      el('button.btn.btn--ghost', { type: 'button', on: { click: () => { st.limit = Infinity; draw(); } } }, `Alle ${fmt.int(shown.length)} anzeigen`)) : null;
+      el('button.btn', { type: 'button', on: { click: () => { st.limit += PAGE; draw(); } } }, t('daten.more.next', { n: Math.min(PAGE, shown.length - list.length) })),
+      el('button.btn.btn--ghost', { type: 'button', on: { click: () => { st.limit = Infinity; draw(); } } }, t('daten.more.all', { n: fmt.int(shown.length) }))) : null;
     put(results, st.view === 'table' ? tableView(list) : el('div.dk-cards', list.map(cardView)), more ?? '');
   }
 
   // ---- Facetten
   function drawFacets(base) {
     const sel = Object.values(st.sel).reduce((a, s) => a + (s?.size ?? 0), 0);
-    fbtn.textContent = sel ? `Filter (${sel})` : 'Filter';
+    fbtn.textContent = sel ? t('daten.filters.button_n', { n: sel }) : t('daten.filters.button');
     const groups = [];
-    const scope = segmented([{ value: '', label: 'Bestand' }, { value: '1', label: 'Gelöscht' }], st.removed ? '1' : '',
-      (v) => { st.removed = v === '1'; st.limit = PAGE; load(); }, 'Anzeige');
+    const scope = segmented([{ value: '', label: t('daten.filters.scope_current') }, { value: '1', label: t('daten.filters.scope_deleted') }], st.removed ? '1' : '',
+      (v) => { st.removed = v === '1'; st.limit = PAGE; load(); }, t('daten.filters.scope_aria'));
     for (const f of FACETS) {
       const all = new Map();
       for (const d of arr(st.cat.datasets)) for (const v of d._fv[f.key]) all.set(v, 0);
@@ -251,7 +255,7 @@ export function render(root, ctx, alive) {
       const ord = facetOrder(f.key);
       if (f.key === 'state') vals.sort((a, b) => STATE_ORDER.indexOf(a.value) - STATE_ORDER.indexOf(b.value));
       else if (ord) vals.sort(ord);
-      else vals.sort((a, b) => b.count - a.count || a.label.localeCompare(b.label, 'de'));
+      else vals.sort((a, b) => b.count - a.count || labelCollator.compare(a.label, b.label));
       if (!vals.length) continue;
       const expanded = st.more.has(f.key);
       const top = expanded ? vals : vals.filter((x, i) => i < 8 || chosen.has(x.value));
@@ -269,28 +273,28 @@ export function render(root, ctx, alive) {
           return el('li', { class: x.count ? null : 'is-zero' }, cb, el('label', { for: id, title: x.label }, el('span.dk-facet__l', x.label)), el('span.dk-facet__c', fmt.int(x.count)));
         })),
         vals.length > top.length || expanded ? el('button.btn.btn--ghost.btn--small.dk-facet__more', { type: 'button', on: { click: () => { if (expanded) st.more.delete(f.key); else st.more.add(f.key); draw(); } } },
-          expanded ? 'weniger' : `mehr … (${vals.length - top.length})`) : null);
+          expanded ? t('daten.filters.less') : t('daten.filters.more', { n: vals.length - top.length })) : null);
       det.addEventListener('toggle', () => { st.open[f.key] = det.open; });
       groups.push(det);
     }
-    const reset = el('button.btn.btn--small', { type: 'button', disabled: !sel && !st.q }, 'Filter zurücksetzen');
+    const reset = el('button.btn.btn--small', { type: 'button', disabled: !sel && !st.q }, t('daten.filters.reset'));
     reset.addEventListener('click', () => { st.sel = {}; st.q = ''; q.value = ''; st.server = null; st.limit = PAGE; draw(); });
-    const close = el('button.btn.btn--small.dk-facets__close', { type: 'button', on: { click: () => drawer(false) } }, 'Fertig');
-    put(facets, el('div.dk-facets__head', el('span.label', 'Filter'), reset, close), scope.el, ...groups);
+    const close = el('button.btn.btn--small.dk-facets__close', { type: 'button', on: { click: () => drawer(false) } }, t('daten.filters.done'));
+    put(facets, el('div.dk-facets__head', el('span.label', t('daten.filters.button')), reset, close), scope.el, ...groups);
   }
 
   function drawInfo(n) {
     const total = arr(st.cat.datasets).length;
     const chips = [];
     for (const f of FACETS) for (const v of st.sel[f.key] ?? []) {
-      chips.push(el('button.dk-chip', { type: 'button', title: 'Filter entfernen', on: { click: () => { st.sel[f.key].delete(v); draw(); } } },
-        el('span.muted', `${f.title}: `), facetLabel(st.cat, f.key, v), el('span.dk-chip__x', { 'aria-hidden': 'true' }, '×')));
+      chips.push(el('button.dk-chip', { type: 'button', title: t('daten.filters.remove'), on: { click: () => { st.sel[f.key].delete(v); draw(); } } },
+        el('span.muted', t('daten.filters.chip_facet', { facet: f.title })), facetLabel(st.cat, f.key, v), el('span.dk-chip__x', { 'aria-hidden': 'true' }, '×')));
     }
     const srvN = st.server && st.serverQ === st.q ? arr(st.cat.datasets).filter((d) => d._srvOnly && passes(d, null)).length : 0;
-    put(info, el('span.dk-count', n === total ? `${fmt.int(total)} ${total === 1 ? 'Datensatz' : 'Datensätze'}${st.removed ? ' gelöscht' : ''}`
-      : `${fmt.int(n)} von ${fmt.int(total)} Datensätzen`),
-    st.q && st.q.length >= 3 && !st.server ? el('span.small.muted', ' · suche auch in Spalten …') : null,
-    srvN ? el('span.small.muted', ` · ${srvN} davon über Spalten oder Beschreibung gefunden`) : null,
+    put(info, el('span.dk-count', n === total ? (st.removed ? t('daten.info.total_deleted', { n: fmt.int(total), count: total }) : t('common.count.datasets', { n: fmt.int(total), count: total }))
+      : t('daten.info.n_of_total', { n: fmt.int(n), total: fmt.int(total), count: total })),
+    st.q && st.q.length >= 3 && !st.server ? el('span.small.muted', t('daten.info.searching_columns')) : null,
+    srvN ? el('span.small.muted', t('daten.info.server_found', { n: srvN })) : null,
     ...chips);
   }
 
@@ -300,34 +304,34 @@ export function render(root, ctx, alive) {
     return el('a.card.dk-card', { href: `#daten?d=${d.slug}`, class: `card dk-card${d.lifecycle && d.lifecycle !== 'active' ? ' is-faded' : ''}` },
       el('div.dk-card__top', el('h3.dk-card__title', d.title)),
       el('p.dk-card__meta', meta),
-      el('p.dk-card__fig', figures(d), d.uses_30d ? el('span.dk-card__use', ` · ${fmt.int(d.uses_30d)}× genutzt in 30 Tagen`) : null),
+      el('p.dk-card__fig', figures(d), d.uses_30d ? el('span.dk-card__use', t('daten.card.uses', { n: fmt.int(d.uses_30d) })) : null),
       badges(d, st.cat).length ? el('div.dk-badges', badges(d, st.cat)) : null,
       d.summary ? el('p.dk-card__sum', d.summary) : null,
       arr(d.keywords).length ? el('div.dk-kw', arr(d.keywords).slice(0, 5).map((k) => el('span.ds-chip', k))) : null,
-      d._srvOnly ? el('p.small.muted.dk-card__why', 'gefunden über Spalten oder Beschreibung') : null);
+      d._srvOnly ? el('p.small.muted.dk-card__why', t('daten.card.found_via')) : null);
   }
 
   // ---- Tabelle (dicht, 28 px): Ref, Titel, Projekt, Zeitraum, Zustand, Verwendet in
   const projTitle = (v) => facetLabel(st.cat, 'project', v);
   function stateCell(d) {
     const parts = kids(
-      d.update_due ? el('span.bl-st', { class: `bl-st bl-st--${d.update_due === 'overdue' ? 'decide' : 'open'}`, title: DUE[d.update_due] ?? '' }, el('span.bl-st__dot'), el('span', 'Update fällig')) : null,
-      d.holding === 'evicted' ? el('span.dk-tag', { title: 'Rohdaten ausgelagert – Metadaten und Stichprobe vorhanden, Daten auf Anfrage' }, 'ausgelagert') : null,
-      d.holding === 'reference' ? el('span.dk-tag', { title: 'Referenz – Rohdaten bleiben an ihrem Ort' }, 'Referenz') : null,
-      d.lifecycle === 'superseded' ? el('span.dk-tag.dk-tag--warn', { title: d.superseded_by ? `ersetzt durch dataset:${d.superseded_by}` : 'ersetzt' }, 'ersetzt') : null,
-      d.lifecycle === 'withdrawn' ? el('span.dk-tag.dk-tag--crit', 'zurückgezogen') : null,
-      arr(d.stale_inputs).length ? el('span.dk-tag.dk-tag--warn', { title: `Neuere Fassung von ${arr(d.stale_inputs).join(', ')}` }, 'Eingang neuer') : null,
-      d.dormant && !d.update_due ? el('span.dk-tag', { title: '90 Tage nicht genutzt' }, 'ruhend') : null,
-      d.status === 'new' ? el('span.dk-tag', 'wird beschrieben') : d.status === 'failed' ? el('span.dk-tag.dk-tag--crit', 'Beschreibung fehlgeschlagen') : null);
-    return parts.length ? parts : el('span.muted', 'aktuell');
+      d.update_due ? el('span.bl-st', { class: `bl-st bl-st--${d.update_due === 'overdue' ? 'decide' : 'open'}`, title: DUE[d.update_due] ?? '' }, el('span.bl-st__dot'), el('span', t('daten.due.update_due'))) : null,
+      d.holding === 'evicted' ? el('span.dk-tag', { title: t('daten.tip.evicted') }, t('daten.tag.evicted')) : null,
+      d.holding === 'reference' ? el('span.dk-tag', { title: t('daten.tip.reference') }, t('daten.badge.reference')) : null,
+      d.lifecycle === 'superseded' ? el('span.dk-tag.dk-tag--warn', { title: d.superseded_by ? t('daten.badge.superseded_by', { id: d.superseded_by }) : t('daten.life.superseded') }, t('daten.life.superseded')) : null,
+      d.lifecycle === 'withdrawn' ? el('span.dk-tag.dk-tag--crit', t('daten.life.withdrawn')) : null,
+      arr(d.stale_inputs).length ? el('span.dk-tag.dk-tag--warn', { title: t('daten.tag.stale_title', { list: arr(d.stale_inputs).join(', ') }) }, t('daten.tag.stale')) : null,
+      d.dormant && !d.update_due ? el('span.dk-tag', { title: t('daten.tip.dormant') }, t('daten.badge.dormant')) : null,
+      d.status === 'new' ? el('span.dk-tag', t('daten.status.new')) : d.status === 'failed' ? el('span.dk-tag.dk-tag--crit', t('daten.status.failed')) : null);
+    return parts.length ? parts : el('span.muted', t('daten.tag.current'));
   }
   function usedCell(d) {
-    const full = kids(d.slides_n ? `${fmt.int(d.slides_n)} ${d.slides_n === 1 ? 'Folie' : 'Folien'}` : null,
-      d.research_n ? `${fmt.int(d.research_n)} ${d.research_n === 1 ? 'Hypothese/Finding' : 'Hypothesen/Findings'}` : null,
-      d.used_by_n ? `${fmt.int(d.used_by_n)} abgeleitete Datensätze` : null);
-    const short = kids(d.slides_n ? `${fmt.int(d.slides_n)} ${d.slides_n === 1 ? 'Folie' : 'Folien'}` : null,
-      d.research_n ? `${fmt.int(d.research_n)} ${d.research_n === 1 ? 'Hypothese' : 'Hypothesen'}` : null,
-      d.used_by_n ? `${fmt.int(d.used_by_n)} abgeleitet` : null);
+    const full = kids(d.slides_n ? t('common.count.slides', { n: fmt.int(d.slides_n), count: d.slides_n }) : null,
+      d.research_n ? t('daten.used.research_full', { n: fmt.int(d.research_n), count: d.research_n }) : null,
+      d.used_by_n ? t('daten.used.derived_full', { n: fmt.int(d.used_by_n), count: d.used_by_n }) : null);
+    const short = kids(d.slides_n ? t('common.count.slides', { n: fmt.int(d.slides_n), count: d.slides_n }) : null,
+      d.research_n ? t('daten.used.research_short', { n: fmt.int(d.research_n), count: d.research_n }) : null,
+      d.used_by_n ? t('daten.used.derived_short', { n: fmt.int(d.used_by_n), count: d.used_by_n }) : null);
     return short.length ? el('span', { title: full.join(' · ') }, short.join(' · ')) : el('span.muted', '–');
   }
   function tableView(list) {
@@ -339,13 +343,13 @@ export function render(root, ctx, alive) {
       return b;
     };
     return el('div.dk-twrap', el('table.bl-table.dk-dtable',
-      el('thead', el('tr', th('Ref', null, 'dk-c-ref'), th('Titel', 'title', 'dk-c-title'), th('Projekt', null, 'dk-c-proj'), th('Zeitraum', 'period', 'dk-c-per'),
-        th('Zustand', 'due', 'dk-c-state'), th('Verwendet in', 'uses', 'dk-c-used'))),
+      el('thead', el('tr', th(t('daten.table.ref'), null, 'dk-c-ref'), th(t('daten.field.title'), 'title', 'dk-c-title'), th(t('daten.field.project'), null, 'dk-c-proj'), th(t('daten.field.period'), 'period', 'dk-c-per'),
+        th(t('daten.field.state'), 'due', 'dk-c-state'), th(t('daten.table.used_in'), 'uses', 'dk-c-used'))),
       el('tbody', list.map((d, i) => {
         const tr = el('tr', { class: `bl-row${d.id === st.pick ? ' is-sel' : ''}${d.lifecycle && d.lifecycle !== 'active' ? ' is-faded' : ''}`, data: { i: String(i) } },
           el('td.dk-c-ref', d.ref),
           el('td.dk-c-title', { title: [d.title, d.publisher].filter(Boolean).join('\n') }, el('span.bl-label', d.title),
-            d.visibility === 'internal' ? el('span.bl-int', 'intern') : null, d.publisher_group ? el('span.bl-sub', ` · ${d.publisher_group}`) : null),
+            d.visibility === 'internal' ? el('span.bl-int', t('common.visibility.internal')) : null, d.publisher_group ? el('span.bl-sub', ` · ${d.publisher_group}`) : null),
           el('td.dk-c-proj', { title: d.project ?? '' }, d.project ? projTitle(d.project) : el('span.muted', '–')),
           el('td.dk-c-per', periodText(d) ?? el('span.muted', '–')),
           el('td.dk-c-state', stateCell(d)),
@@ -390,12 +394,12 @@ export function render(root, ctx, alive) {
 }
 
 // ---------------------------------------------------------------- Frage an den Bestand (lokales Modell)
-const ANSWER = { ja: ['Ja', 'ok'], teilweise: ['Teilweise', 'warn'], nein: ['Nein', 'outline'] };
+const ANSWER = { ja: [t('daten.ask.yes'), 'ok'], teilweise: [t('daten.ask.partly'), 'warn'], nein: [t('daten.ask.no'), 'outline'] };
 
 function askBox(alive, model) {
-  const who = () => (model?.() ? `Das lokale Modell (${model()})` : 'Das lokale Modell');
-  const input = el('input.input.ds-ask__q', { type: 'search', placeholder: 'z. B. Haben wir Jobpostings zum Marketing?', 'aria-label': 'Frage an den Bestand' });
-  const go = el('button.btn.btn--primary', { type: 'submit' }, 'Fragen');
+  const who = () => (model?.() ? t('daten.ask.model_named', { model: model() }) : t('daten.ask.model'));
+  const input = el('input.input.ds-ask__q', { type: 'search', placeholder: t('daten.ask.placeholder'), 'aria-label': t('daten.ask.title') });
+  const go = el('button.btn.btn--primary', { type: 'submit' }, t('daten.ask.submit'));
   const out = el('div.ds-ask__out', { 'aria-live': 'polite' });
   const form = el('form.row.ds-ask__form', input, go);
   let run = 0;
@@ -405,21 +409,21 @@ function askBox(alive, model) {
     if (question.length < 3) { input.focus(); return; }
     const my = ++run;
     go.disabled = true;
-    put(out, el('p.small.muted.ds-ask__wait', el('span.ds-ask__spin', { 'aria-hidden': 'true' }), `${who()} liest den Katalog … (etwa 1–2 Minuten)`));
+    put(out, el('p.small.muted.ds-ask__wait', el('span.ds-ask__spin', { 'aria-hidden': 'true' }), t('daten.ask.reading', { who: who() })));
     try {
       const r = await api('/ask', { question });
       if (!alive() || my !== run) return;
       put(out, answer(r));
     } catch (err) {
-      if (my === run) put(out, el('div.alert.alert--error', `Keine Antwort: ${err.message}`));
+      if (my === run) put(out, el('div.alert.alert--error', t('daten.ask.no_answer', { msg: err.message })));
     } finally { if (my === run) go.disabled = false; }
   });
   const det = el('details.card.dk-ask', { open: askOpen },
-    el('summary.dk-ask__sum', el('h3', el('em', 'Frage'), ' an den Bestand'), el('span.small.muted.dk-ask__who', 'Lokales Sprachmodell – antwortet aus den Beschreibungen, nicht aus den Daten')),
-    el('div.dk-ask__body', form, out, el('p.small.muted', 'Treffer vor der Verwendung im Datensatz prüfen.')));
+    el('summary.dk-ask__sum', el('h3', tn('daten.ask.heading', { q: el('em', t('daten.ask.heading_em')) })), el('span.small.muted.dk-ask__who', t('daten.ask.who'))),
+    el('div.dk-ask__body', form, out, el('p.small.muted', t('daten.ask.check_hits'))));
   det.addEventListener('toggle', () => {
     askOpen = det.open;
-    if (model?.()) det.querySelector('.dk-ask__who').textContent = `Lokales Sprachmodell (${model()}) – antwortet aus den Beschreibungen, nicht aus den Daten`;
+    if (model?.()) det.querySelector('.dk-ask__who').textContent = t('daten.ask.who_named', { model: model() });
     if (det.open) input.focus();
   });
   // ohne Sprachmodell (Verwaltung › Sprachmodell aus) keine Frage an den Bestand
@@ -429,18 +433,18 @@ function askBox(alive, model) {
 
 function answer(r) {
   const [label, tone] = ANSWER[r.answer] ?? ANSWER.nein;
-  const meta = (x) => [x.ref, x.publisher, x.period, x.geo, x.rows ? `${fmt.int(x.rows)} Zeilen` : null].filter(Boolean).join(' · ');
+  const meta = (x) => [x.ref, x.publisher, x.period, x.geo, x.rows ? t('daten.count.rows_all', { n: fmt.int(x.rows), count: x.rows }) : null].filter(Boolean).join(' · ');
   const hit = (x) => el('a.card.ds-item.ds-ask__hit', { href: `#daten?d=${x.slug ?? x.id}` },
-    el('div.ds-item__head', el('strong', x.title), badge(x.fit === 'direkt' ? 'direkter Treffer' : 'teilweise', x.fit === 'direkt' ? 'ok' : 'warn'),
-      x.visibility === 'internal' ? badge('intern', 'warn') : null),
+    el('div.ds-item__head', el('strong', x.title), badge(x.fit === 'direkt' ? t('daten.ask.fit_direct') : t('daten.ask.fit_partial'), x.fit === 'direkt' ? 'ok' : 'warn'),   // i18n-ignore: server value ('direkt' is the fit from /api/datasets/ask)
+      x.visibility === 'internal' ? badge(t('common.visibility.internal'), 'warn') : null),
     x.why ? el('p.small', x.why) : null,
-    arr(x.columns).length ? el('div.ds-kw', el('span.small.muted', 'Spalten:'), arr(x.columns).map((c) => el('span.ds-chip', c))) : null,
+    arr(x.columns).length ? el('div.ds-kw', el('span.small.muted', t('daten.ask.columns')), arr(x.columns).map((c) => el('span.ds-chip', c))) : null,
     el('p.small.muted', meta(x)));
   const rel = (x) => el('li', el('a', { href: `#daten?d=${x.slug ?? x.id}` }, x.title), x.why ? el('span.small.muted', ` – ${x.why}`) : null);
   return el('div.ds-ask__answer',
     el('div.ds-ask__verdict', badge(label, tone), r.summary ? el('p', r.summary) : null),
     arr(r.hits).length ? el('div.ds-list', arr(r.hits).map(hit)) : null,
-    arr(r.related).length ? el('div.ds-ask__rel', el('h4', 'Verwandt'), el('ul', arr(r.related).map(rel))) : null,
-    el('p.small.muted', `${r.candidates ?? 0} Datensätze genauer angesehen · ${r.cached ? 'aus dem Zwischenspeicher' : `${fmt.int(Math.round(r.seconds ?? 0))} s`} · ${r.model ?? ''}`));
+    arr(r.related).length ? el('div.ds-ask__rel', el('h4', t('daten.ask.related')), el('ul', arr(r.related).map(rel))) : null,
+    el('p.small.muted', t('daten.ask.footer', { n: r.candidates ?? 0, count: r.candidates ?? 0, time: r.cached ? t('daten.ask.cached') : `${fmt.int(Math.round(r.seconds ?? 0))} s`, model: r.model ?? '' })));
 }
 

@@ -6,17 +6,19 @@
  * selfReview (optional, 0.3.6): () => void – Knopf „Selbst-Review“ in der Leiste startet bzw. setzt ein Selbst-Review an
  * dieser Folie fort (z. B. selbstreview-start.js startSelfReview({project, slides: [id], at: id})).
  */
+// i18n: done
 import { el, fullscreenToggle, dialogKeys } from '../lib/dom.js';
+import { t } from '../lib/i18n.js';
 
 export function openViewer(list, start = 0) {
   document.querySelector('dialog.vw-lightbox')?.remove();
   if (!list.length) return;
   let i = Math.min(Math.max(0, start), list.length - 1);
-  const dlg = el('dialog.fg-lightbox.vw-lightbox', { 'aria-label': 'Folie gross' });
+  const dlg = el('dialog.fg-lightbox.vw-lightbox', { 'aria-label': t('heute.viewer.large') });
   const img = el('img.fg-lb__img', { alt: '' });
-  const prev = el('button.btn.fg-lb__nav', { type: 'button', 'aria-label': 'Vorherige Folie' }, '←');
-  const next = el('button.btn.fg-lb__nav', { type: 'button', 'aria-label': 'Nächste Folie' }, '→');
-  const close = el('button.btn.fg-lb__close', { type: 'button', 'aria-label': 'Schliessen' }, '✕');
+  const prev = el('button.btn.fg-lb__nav', { type: 'button', 'aria-label': t('heute.viewer.prev') }, '←');
+  const next = el('button.btn.fg-lb__nav', { type: 'button', 'aria-label': t('heute.viewer.next') }, '→');
+  const close = el('button.btn.fg-lb__close', { type: 'button', 'aria-label': t('common.action.close') }, '✕');
   const pos = el('span.small.muted');
   const cap = el('span.small.vw-cap');
   const lock = el('span.small.vw-lock', { hidden: true });
@@ -24,7 +26,7 @@ export function openViewer(list, start = 0) {
   const stage = el('div.fg-lb__stage', frame);
   const fs = fullscreenToggle(dlg, 'fg-lightbox--full');
   fs.corner(frame, img);
-  const selfB = el('button.btn.btn--small', { type: 'button', title: 'Selbst-Review an dieser Folie', hidden: true }, 'Selbst-Review');
+  const selfB = el('button.btn.btn--small', { type: 'button', title: t('heute.viewer.self_review_title'), hidden: true }, t('heute.viewer.self_review'));
   selfB.addEventListener('click', () => { const s = list[i]; dlg.close(); s.selfReview?.(); });
   const withSide = list.some((s) => typeof s.side === 'function');
   const side = withSide ? el('aside.fg-lb__side') : null;
@@ -35,7 +37,7 @@ export function openViewer(list, start = 0) {
     pos.textContent = `${i + 1} / ${list.length}`;
     prev.disabled = i === 0; next.disabled = i === list.length - 1;
     img.src = s.png ?? s.preview ?? ''; img.alt = s.title ?? '';
-    cap.replaceChildren(el('strong', s.title ?? ''), s.sub ? ` · ${s.sub}` : '', s.href ? el('a', { href: s.href, style: { marginLeft: '8px' } }, 'Im Projekt öffnen') : '');
+    cap.replaceChildren(el('strong', s.title ?? ''), s.sub ? ` · ${s.sub}` : '', s.href ? el('a', { href: s.href, style: { marginLeft: '8px' } }, t('heute.viewer.open_in_project')) : '');
     cap.querySelector('a')?.addEventListener('click', () => dlg.close());
     const lockText = s.lockText ?? '';
     lock.hidden = !lockText;

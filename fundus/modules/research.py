@@ -7,6 +7,7 @@ from fundus import mcp_server as srv
 
 from typing import Any
 
+from fundus.i18n import UserError, UserLookupError
 from fundus.modules import Module, Route
 from fundus.store import Store
 
@@ -27,7 +28,7 @@ def hypothesis_tool(st: Store, action: str = "get", ref: str | None = None, seri
                                     direction=direction, theory_refs=theory_refs, project=project, tags=tags,
                                     visibility=visibility or "internal", prereg=prereg, actor=srv._actor())
     if not ref:
-        raise ValueError(f"action '{a}' needs ref (hypothesis:N or the code, e.g. H8.1)")
+        raise UserError("mod_research.hypothesis_needs_ref", action=a)
     if a == "get":
         return rs.get_hypothesis(st, ref, series=series)     # research is internal by default: sessions see it
     if a == "prereg":
@@ -43,15 +44,14 @@ def hypothesis_tool(st: Store, action: str = "get", ref: str | None = None, seri
     if a == "result":
         r = dict(result or {})
         if "verdict" not in r:
-            raise ValueError("result needs {verdict: supported | partly_supported | not_supported | inconclusive, effect, "
-                             "estimate, ci_low, ci_high, n, robustness, caveats, method_doc, scripts, inputs, outputs, …}")
+            raise UserError("mod_research.result_format")
         return rs.add_result(st, rs.hyp_row(st, ref, series)["id"], r.pop("verdict"), actor=srv._actor(),
                              interpretation=interpretation, **r)
     if a == "interpret":
         h = rs.hyp_row(st, ref, series)
         rid = result_id or (rs._current_result(st, h["id"]) or {"id": None})["id"]
         if not rid:
-            raise ValueError(f"{h['code']} has no result yet – record the result first (action='result')")
+            raise UserError("mod_research.no_result_yet", item=h['code'])
         out = rs.set_interpretation(st, "result", rid, interpretation or {}, author=srv._actor())
         return {**out, "hypothesis": rs.get_hypothesis(st, h["id"])["interpretation_state"]}
     if a == "withdraw":
@@ -62,8 +62,7 @@ def hypothesis_tool(st: Store, action: str = "get", ref: str | None = None, seri
         return rs.revise(st, rs.hyp_row(st, ref, series)["id"], statement=statement, reason=reason, actor=srv._actor(), **kw)
     if a == "link":
         if not to or not relation:
-            raise ValueError("link needs to (hypothesis:N | finding:N | code) and relation (sharpens | replicates | contradicts | "
-                             "extends | derived_from | competes_with)")
+            raise UserError("mod_research.hypothesis_link_format")
         return rs.link(st, f"hypothesis:{rs.hyp_row(st, ref, series)['id']}", to, relation, note=note, actor=srv._actor())
     if a == "derive":                        # a follow-up hypothesis derived from this one's result (linked 'extends')
         h = rs.hyp_row(st, ref, series)
@@ -74,8 +73,7 @@ def hypothesis_tool(st: Store, action: str = "get", ref: str | None = None, seri
         return rs.get_hypothesis(st, new["id"])
     if a == "update":
         return rs.update_hypothesis(st, rs.hyp_row(st, ref, series)["id"], changes or {}, actor=srv._actor())
-    raise ValueError("action: create | prereg | draft | start | deviate | result | interpret | withdraw | revise | link | derive | "
-                     "update | get")
+    raise UserError("mod_research.hypothesis_actions")
 
 
 def fundus_hypothesis(action: str = "get", ref: str | None = None, series: str | None = None, statement: str | None = None,
@@ -112,33 +110,32 @@ def finding_tool(st: Store, action: str = "get", ref: str | None = None, series:
                                  strength=strength, context=context, method=method, theory_refs=theory_refs, project=project,
                                  tags=tags, visibility=visibility or "internal", evidence=evidence, actor=srv._actor())
     if not ref:
-        raise ValueError(f"action '{a}' needs ref (finding:N or the code, e.g. F8.1)")
+        raise UserError("mod_research.finding_needs_ref", action=a)
     f = rs.finding_row(st, ref, series)
     if a == "get":
         return rs.get_finding(st, f["id"])
     if a == "evidence":
         if not evidence:
-            raise ValueError("evidence=[{kind: dataset | observation | document | exhibit | photo | video | quote | note | file, "
-                             "ref, version, quote, speaker_role (role only, never a private person's name), note}]")
+            raise UserError("mod_research.evidence_format")
         out = [rs.add_evidence(st, f"finding:{f['id']}", actor=srv._actor(), **e) for e in evidence]
         return {"added": out, "finding": rs.get_finding(st, f["id"])["evidence"]}
     if a == "interpret":
         return rs.set_interpretation(st, "finding", f["id"], interpretation or {}, author=srv._actor())
     if a == "link":
         if not to or not relation:
-            raise ValueError("link needs to and relation")
+            raise UserError("mod_research.finding_link_format")
         return rs.link(st, f"finding:{f['id']}", to, relation, note=note, actor=srv._actor())
     if a in ("derive_hypothesis", "derive"):
         hy = dict(hypothesis or {})
         stmt = hy.pop("statement", None) or statement
         if not stmt:
-            raise ValueError("derive_hypothesis needs statement (or hypothesis={statement, title, direction, kind, prereg, …})")
+            raise UserError("mod_research.derive_needs_statement")
         return rs.derive_hypothesis(st, f["id"], stmt, actor=srv._actor(), **hy)
     if a == "withdraw":
         return rs.withdraw(st, "finding", f["id"], reason or "", actor=srv._actor())
     if a == "update":
         return rs.update_finding(st, f["id"], changes or {}, actor=srv._actor())
-    raise ValueError("action: create | evidence | interpret | link | derive_hypothesis | withdraw | update | get")
+    raise UserError("mod_research.finding_actions")
 
 
 def fundus_finding(action: str = "get", ref: str | None = None, series: str | None = None, statement: str | None = None,
@@ -185,7 +182,7 @@ def research_series_tool(st: Store, action: str = "list", ref: str | None = None
         return rs.create_series(st, slug or title or "", title or "", programme=programme, project=project, summary=summary,
                                 proposal_path=proposal_path, theory_cards=theory_cards, actor=srv._actor())
     if not (ref or slug):
-        raise ValueError(f"action '{a}' needs ref (slug, e.g. serie-8)")
+        raise UserError("mod_research.series_needs_ref", action=a)
     if a == "get":
         return rs.series_get(st, ref or slug)
     if a == "update":
@@ -195,7 +192,7 @@ def research_series_tool(st: Store, action: str = "list", ref: str | None = None
             if v is not None:
                 ch[k] = v
         return rs.update_series(st, ref or slug, ch, actor=srv._actor())
-    raise ValueError("action: list | get | create | update")
+    raise UserError("mod_research.series_actions")
 
 
 def fundus_research_series(action: str = "list", ref: str | None = None, slug: str | None = None, title: str | None = None,
@@ -226,7 +223,7 @@ def _research_post(st: Store, sub: str, rid, body: dict) -> Any:
     if sub == "hypotheses":
         if rid is None:
             if a != "create":
-                raise ValueError("POST /api/research/hypotheses creates a hypothesis (statement, series, …)")
+                raise UserError("mod_research.post_hypotheses")
             return rs.create_hypothesis(st, body.get("statement") or "", code=body.get("code"), series=body.get("series"),
                                         kind=body.get("kind") or "quantitative", title=body.get("title"),
                                         direction=body.get("direction"), theory_refs=body.get("theory_refs"),
@@ -248,7 +245,7 @@ def _research_post(st: Store, sub: str, rid, body: dict) -> Any:
         if a == "interpret":
             res = body.get("result_id") or (rs._current_result(st, hid) or {"id": None})["id"]
             if not res:
-                raise ValueError("no result to interpret yet")
+                raise UserError("mod_research.nothing_to_interpret")
             rs.set_interpretation(st, "result", res, body.get("interpretation") or {}, author=author)
             return rs.get_hypothesis(st, hid)
         if a == "link":
@@ -260,7 +257,7 @@ def _research_post(st: Store, sub: str, rid, body: dict) -> Any:
             return rs.revise(st, hid, statement=body.get("statement"), reason=body.get("reason"), actor=who)
         if a == "update":
             return rs.update_hypothesis(st, hid, body.get("changes") or {}, actor=who)
-        raise ValueError("action: prereg | draft | start | deviate | result | interpret | link | withdraw | revise | update")
+        raise UserError("mod_research.api_hypothesis_actions")
     if sub == "findings":
         if rid is None:
             return rs.create_finding(st, body.get("statement") or "", code=body.get("code"), series=body.get("series"),
@@ -286,8 +283,8 @@ def _research_post(st: Store, sub: str, rid, body: dict) -> Any:
             return rs.withdraw(st, "finding", fid, body.get("reason") or "", actor=who)
         if a == "update":
             return rs.update_finding(st, fid, body.get("changes") or {}, actor=who)
-        raise ValueError("action: evidence | interpret | link | derive_hypothesis | withdraw | update")
-    raise LookupError(f"unknown research resource {sub}")
+        raise UserError("mod_research.api_finding_actions")
+    raise UserLookupError("mod_research.unknown_resource_named", sub=sub)
 
 
 def _research_filters(qp) -> dict:
@@ -314,7 +311,7 @@ async def research_api(request):
         if err:
             return err
         if sub not in ("series", "hypotheses", "findings"):
-            return srv._api_response(request, {"error": "POST /api/research/series | hypotheses | findings[/<id>]"}, 400)
+            return srv._api_fail(request, "mod_research.post_usage", 400)
         return srv._api_call(request, lambda st: _research_post(st, sub, rid, body))
     if sub is None and qp.get("stats") in ("1", "true"):
         return srv._api_call(request, lambda st: rs.sidebar_stats(st))     # sidebar badge: small counts only
@@ -331,7 +328,7 @@ async def research_api(request):
     if sub == "findings":
         return srv._api_call(request, (lambda st: rs.get_finding(st, rid)) if rid else
                          (lambda st: rs.list_findings(st, question=qp.get("q") or "", **_research_filters(qp))))
-    return srv._api_response(request, {"error": "unknown research resource"}, 404)
+    return srv._api_fail(request, "mod_research.unknown_resource", 404)
 
 
 # ---------------------------------------------------------------- module registration

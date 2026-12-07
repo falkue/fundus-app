@@ -22,7 +22,8 @@ import io
 import re
 import threading
 
-from fundus import query as q
+from fundus import i18n, query as q
+from fundus.i18n import UserError
 from fundus.store import Store
 
 KINDS = ("observation", "fact", "quote", "study", "practice", "forecast")
@@ -138,10 +139,10 @@ def parse_filters(params) -> dict:
     f = {k: _as_list(get(k)) for k in ("kind", "status", *TAG_FACETS)}
     for k in f["kind"]:
         if k not in KINDS:
-            raise ValueError(f"unknown kind '{k}' (one of {', '.join(KINDS)})")
+            raise UserError("evidence_api.unknown_kind", kind=k, kinds=', '.join(KINDS))
     for s in f["status"]:
         if s not in STATUS_CLASSES and s != "verified":
-            raise ValueError(f"unknown status '{s}' (one of {', '.join(STATUS_CLASSES)})")
+            raise UserError("evidence_api.unknown_status", status=s, statuses=', '.join(STATUS_CLASSES))
     f["year_from"] = (get("year_from") or "").strip() or None
     f["year_to"] = (get("year_to") or "").strip() or None
     used = (get("used") or "").strip()
@@ -317,10 +318,9 @@ def listing(store: Store, params, offset: int = 0, limit: int = 100, sort: str |
     return out
 
 
-CSV_COLUMNS = (("ref", "Ref"), ("kind", "Art"), ("label", "Kennzahl / Aussage"), ("sub", "Detail"), ("value", "Wert"),
-               ("value_text", "Wert (Text)"), ("unit", "Einheit"), ("period", "Periode"), ("geo", "Region"), ("year", "Jahr"),
-               ("doc_title", "Quelle"), ("publisher", "Herausgeber"), ("published", "Erschienen"), ("url", "URL"),
-               ("status", "Status"), ("visibility", "Sichtbarkeit"), ("slides", "Folien"))
+CSV_COLUMNS = tuple((k, i18n.lazy(f"evidence_api.csv.{k}")) for k in (     # header texts in the request's language
+    "ref", "kind", "label", "sub", "value", "value_text", "unit", "period", "geo", "year", "doc_title", "publisher", "published",
+    "url", "status", "visibility", "slides"))
 
 
 def csv_text(store: Store, params, sort: str | None = None, direction: str | None = None) -> str:
@@ -330,7 +330,7 @@ def csv_text(store: Store, params, sort: str | None = None, direction: str | Non
     buf = io.StringIO()
     buf.write("﻿")
     w = csv.writer(buf, delimiter=";", lineterminator="\r\n")
-    w.writerow([h for _, h in CSV_COLUMNS])
+    w.writerow([str(h) for _, h in CSV_COLUMNS])
     for r in hits:
         w.writerow([f"{r['kind']}:{r['id']}" if k == "ref" else ("" if r.get(k) is None else r[k]) for k, _ in CSV_COLUMNS])
     return buf.getvalue()
@@ -344,7 +344,7 @@ def citation(item: dict) -> str:
     year = _year(doc.get("published"))
     head = f"{pub} ({year})" if pub and year else (pub or (f"({year})" if year else ""))
     parts = [p for p in (head, doc.get("title")) if p]
-    line = ": ".join(parts) if parts else "ohne Quelle"
+    line = ": ".join(parts) if parts else i18n.tr("evidence_api.no_source")
     if doc.get("url"):
         line += f"{'' if line[-1] in '.?!' else '.'} {doc['url']}"
     if item.get("locator"):
@@ -367,18 +367,20 @@ def copy_text(item: dict) -> str:
     cite = citation(item)
     if kind == "quote":
         who = ", ".join(x for x in (item.get("speaker"), item.get("role"), item.get("organisation")) if x)
-        return f"„{item.get('text', '')}“" + (f" – {who.rstrip(' .')}" if who else "") + f". Quelle: {cite}"
+        if who:
+            return i18n.tr("evidence_api.copy_quote_by", text=item.get("text", ""), who=who.rstrip(" ."), cite=cite)
+        return i18n.tr("evidence_api.copy_quote", text=item.get("text", ""), cite=cite)
     label = item.get(q.LABEL_COL[kind]) or ""
     val = _value_text(item)
     ctx = ", ".join(x for x in (item.get("period") or item.get("target_period"), item.get("geo")) if x)
     s = label + (f": {val}" if val else "") + (f" ({ctx})" if ctx else "")
-    return f"{s.rstrip(' .')}. Quelle: {cite}"
+    return i18n.tr("evidence_api.copy_statement", statement=s.rstrip(" ."), cite=cite)
 
 
 def detail(store: Store, kind: str, item_id) -> dict:
     """One item for the inspector: all fields (query.get), status class, independent checks, slides, citation lines."""
     if kind not in KINDS:
-        raise ValueError(f"unknown kind '{kind}' (one of {', '.join(KINDS)})")
+        raise UserError("evidence_api.unknown_kind", kind=kind, kinds=', '.join(KINDS))
     item = q.get(store, kind, item_id, include_internal=True, with_related=False)
     if item.get("kind") != kind:          # a fact's own 'kind' column (regulation, tool …) overwrote the item kind
         item["fact_kind"], item["kind"] = item.get("kind"), kind

@@ -15,9 +15,11 @@
  *   verdict: die Urteilsleiste (optional)
  *   notes:   der Notizbereich (Liste etc.)
  *   field:   das Textfeld (notefield)
- *   strings: { resize } – aria-label / title des Griffes
+ *   strings: { resize, handleDock, handleSide } – title des Griffes und sein aria-label je Anordnung
+ *            („Notizbereich unten: {h} px ({pct} %)“, „Notizbereich Seite: {w} px ({pct} %)“)
  *   layout:  { strip, bar, verdictH, dockH, sideW, fieldMin } – Defaults wie in UX-CONCEPT §4.1.
  */
+// i18n: done (German defaults stay for Fundus Review; the portal passes kit.* strings)
 
 export const KEY = 'fundus-review-layout';
 export const MIN_DOCK = 220;
@@ -77,6 +79,9 @@ function load() {
   return { auto: true, mode: 'dock', side_w: 460, dock_h: 300 };
 }
 
+/** Platzhalter {name} in einem Text der strings-Option füllen. */
+const fill = (s, vars) => String(s).replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m));
+
 export function createPanel({ root, stage, verdict, notes, field, strings = {}, layout = {} }) {
   if (!root || !stage || !notes || !field) throw new Error('createPanel: root, stage, notes, field required');
   const L = { ...DEFAULT_LAYOUT, ...layout };
@@ -92,7 +97,7 @@ export function createPanel({ root, stage, verdict, notes, field, strings = {}, 
   const handle = el('div.rk-handle', {
     role: 'separator',
     'aria-orientation': 'horizontal',
-    title: strings.resize ?? 'Griff ziehen – Doppelklick für „Notizen gross“',
+    title: strings.resize ?? 'Griff ziehen – Doppelklick für „Notizen gross“',   // i18n-ignore: kit default (callers pass strings, kit.*)
   }, el('span.rk-grip', null, el('i'), el('i'), el('i')));
 
   const children = (...nodes) => nodes.filter((n) => n != null);
@@ -133,14 +138,14 @@ export function createPanel({ root, stage, verdict, notes, field, strings = {}, 
       if (!same(dock, [notes, field])) dock.replaceChildren(notes, field);
       if (!same(root, children(stage, verdict, handle, dock))) root.replaceChildren(...children(stage, verdict, handle, dock));
       handle.setAttribute('aria-orientation', 'horizontal');
-      handle.setAttribute('aria-label', `Notizbereich unten: ${h} px (${Math.round(h / Math.max(1, H) * 100)} %)`);
+      handle.setAttribute('aria-label', fill(strings.handleDock ?? 'Notizbereich unten: {h} px ({pct} %)', { h, pct: Math.round(h / Math.max(1, H) * 100) }));   // i18n-ignore: kit default (callers pass strings, kit.*)
       field.style.setProperty('--field-hmax', `${Math.round(h * 0.5)}px`);
     } else {
       if (!same(left, children(stage, verdict, field))) left.replaceChildren(...children(stage, verdict, field));
       if (!same(col, [notes])) col.replaceChildren(notes);
       if (!same(root, [left, handle, col])) root.replaceChildren(left, handle, col);
       handle.setAttribute('aria-orientation', 'vertical');
-      handle.setAttribute('aria-label', `Notizbereich Seite: ${w} px (${Math.round(w / Math.max(1, W) * 100)} %)`);
+      handle.setAttribute('aria-label', fill(strings.handleSide ?? 'Notizbereich Seite: {w} px ({pct} %)', { w, pct: Math.round(w / Math.max(1, W) * 100) }));   // i18n-ignore: kit default (callers pass strings, kit.*)
       field.style.setProperty('--field-hmax', `${Math.round(left.clientHeight * 0.5)}px`);
     }
   };

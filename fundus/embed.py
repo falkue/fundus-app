@@ -38,6 +38,7 @@ from datetime import datetime, timedelta, timezone
 import numpy as np
 
 from fundus import llm
+from fundus.i18n import UserError, UserLookupError
 from fundus.store import ITEM_KINDS, Store
 
 # endpoint and model come from fundus.config (llm_url, llm_model_embed, llm_embed_dim); these names stay for callers
@@ -61,6 +62,7 @@ SEARCH_LOG_RETENTION_DAYS = 180
 # Embedding is not possible right now (model switched off, server down, model capacity rule, timeout) – the same class
 # as llm.Unavailable, so callers catching either see every model failure
 EmbedUnavailable = llm.Unavailable
+EmbedUnavailableUserError = llm.UnavailableUserError     # the same with a message code (fundus.i18n)
 
 
 # ------------------------------------------------------------------ spaces
@@ -72,9 +74,9 @@ class Space:
 
     def __post_init__(self):
         if self.quant not in QUANTS:
-            raise ValueError(f"quant must be one of {', '.join(QUANTS)}")
+            raise UserError("embed.bad_quant", quants=', '.join(QUANTS))
         if self.dim <= 0 or self.dim % 8:
-            raise ValueError("dim must be a positive multiple of 8")
+            raise UserError("embed.bad_dim")
 
     @property
     def key(self) -> str:
@@ -105,7 +107,7 @@ def active_space(store: Store) -> Space | None:
 def set_active(store: Store, space: Space) -> None:
     """Switch search to another space (one UPDATE – atomic for all readers)."""
     if not store.db.execute("SELECT 1 FROM embedding_space WHERE space = ?", (space.key,)).fetchone():
-        raise LookupError(f"embedding space {space.key} does not exist – run `fundus embed` for it first")
+        raise UserLookupError("embed.space_missing", space=space.key)
     store.db.execute("INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)", (ACTIVE_KEY, space.key))
     store.db.commit()
 
@@ -206,7 +208,7 @@ class OllamaEmbedder:
             with urllib.request.urlopen(self.url + "/api/ps", timeout=timeout) as r:
                 return [m.get("name") or m.get("model") for m in json.loads(r.read()).get("models", [])]
         except (OSError, ValueError) as e:
-            raise EmbedUnavailable(f"ollama not reachable: {e}") from e
+            raise EmbedUnavailableUserError("embed.ollama_unreachable", error=e) from e
 
     def check_capacity(self, timeout: float = 2.0) -> None:
         """Raise EmbedUnavailable if loading the model would exceed FUNDUS_MAX_MODELS (no check without a limit)."""
@@ -215,7 +217,7 @@ class OllamaEmbedder:
             return
         loaded = self.loaded_models(timeout)
         if not capacity_ok(loaded, self.model):
-            raise EmbedUnavailable(f"ollama busy: {', '.join(loaded)} loaded; not loading {self.model} (FUNDUS_MAX_MODELS={MAX_LOADED_MODELS})")
+            raise EmbedUnavailableUserError("embed.ollama_busy", loaded=', '.join(loaded), model=self.model, max=MAX_LOADED_MODELS)
 
     def _embed(self, texts: list[str], timeout: float, retries: int) -> np.ndarray:
         llm.require()
@@ -230,13 +232,13 @@ class OllamaEmbedder:
                     data = self._post("/api/embed", body, timeout)
                 embs = data.get("embeddings")
                 if not embs or len(embs) != len(texts):
-                    raise EmbedUnavailable(f"unexpected answer from the embedding model: {str(data)[:200]}")
+                    raise EmbedUnavailableUserError("embed.unexpected_answer", answer=str(data)[:200])
                 return normalise(embs, self.dim)
             except (OSError, ValueError, EmbedUnavailable) as e:
                 last = e
                 if attempt < retries:
                     time.sleep(2 * (attempt + 1))
-        raise EmbedUnavailable(f"embedding failed: {last}") from last
+        raise EmbedUnavailableUserError("embed.failed", error=last) from last
 
     def embed_documents(self, texts: list[str], timeout: float = 300.0, retries: int = 2) -> np.ndarray:
         return self._embed(list(texts), timeout, retries)
@@ -356,7 +358,7 @@ def item_text(kind: str, row, ctx: _Context) -> str:
                  ("Labels", (r["labels"] or "")[:500]), ("Sources", (r["sources"] or "")[:400]),
                  ("Text", (r["body_text"] or "")[:500]), ("Project", r["project"])]
     else:
-        raise ValueError(f"unknown kind {kind}")
+        raise UserError("embed.unknown_kind", kind=kind)
     parts.append(("Tags", ctx.tag_labels(kind, r["id"])))
     return _join(parts)[:MAX_CHARS]
 
@@ -451,7 +453,7 @@ def embed_pending(store: Store, limit: int | None = None, all_items: bool = Fals
         space = Space(embedder.model, embedder.dim, base.quant) if embedder is not None else base
     emb = embedder or embedder_for(space)
     if (emb.model, emb.dim) != (space.model, space.dim):
-        raise ValueError(f"embedder {emb.model}/{emb.dim} does not match space {space.key}")
+        raise UserError("embed.embedder_mismatch", model=emb.model, dim=emb.dim, space=space.key)
     t0 = time.monotonic()
     lock = _lock(store)
     if lock is None:
@@ -539,9 +541,9 @@ def derive_space(store: Store, src: Space, dst: Space, batch: int = 5000) -> dic
     + renormalisation) and/or another quantisation. Lossless from a float32 source; from int8/float16 the
     quantisation error carries over. Same model only."""
     if src.model != dst.model or dst.dim > src.dim:
-        raise ValueError("derive needs the same model and dst.dim <= src.dim")
+        raise UserError("embed.derive_mismatch")
     if src == dst:
-        raise ValueError("source and target space are the same")
+        raise UserError("embed.same_space")
     ensure_space(store, dst)
     vis = {}
     for kind in ITEM_KINDS + ("exhibit",):
@@ -564,7 +566,7 @@ def drop_space(store: Store, space: Space) -> dict:
     """Delete all vectors of a space that is not active (e.g. the old model after a switch)."""
     act = active_space(store)
     if act == space:
-        raise ValueError("cannot drop the active embedding space – activate another one first")
+        raise UserError("embed.drop_active")
     load_vec(store)
     n = space_count(store, space)
     store.db.execute("DELETE FROM embedding WHERE model = ? AND dim = ? AND quant = ?", (space.model, space.dim, space.quant))

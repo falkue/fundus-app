@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 from fundus import exhibits as ex
 from fundus import reviews as rv
 from fundus import trash as tr
+from fundus.i18n import UserError
 from fundus.store import Store
 
 SELF_ACTOR = "Falk (Selbst-Review)"
@@ -25,14 +26,14 @@ def _now() -> str:
 
 def _self(row) -> None:
     if row["mode"] != "self":
-        raise ValueError("nur ein Selbst-Review hat Urteile, Fortschritt und eine Übersicht")
+        raise UserError("self_review.self_only")
 
 
 # ------------------------------------------------------------------ start / state
 def start(store: Store, project: str, set_ref=None, deck=None, slides=None) -> dict:
     """The open self-review of the same scope (set | deck | slides) – created if there is none."""
     if not slides and not set_ref and not deck:
-        raise ValueError("ein Umfang fehlt: slides | set | deck")
+        raise UserError("self_review.scope_missing")
     project = ex._slug(project)
     scope, set_id, seq_id, ids = rv._slides_for(store, project, slides, set_ref, deck)
     for row in store.db.execute("SELECT * FROM review WHERE project = ? AND mode = 'self' AND status = 'open' ORDER BY id DESC",
@@ -89,7 +90,7 @@ def _slide_of(store: Store, rid, position):
     s = store.db.execute("SELECT position, exhibit_id, version FROM review_slide WHERE review_id = ? AND position = ?",
                          (row["id"], pos)).fetchone()
     if s is None:
-        raise ValueError(f"review {row['id']} has no position {pos}")
+        raise UserError("self_review.no_position", id=row['id'], pos=pos)
     return row, s
 
 
@@ -110,7 +111,7 @@ def verdict(store: Store, rid, position, verdict: str, actor: str = SELF_ACTOR) 
     """Set one position's verdict. 'ok': nothing happens. 'fix': the marker only (a note is added separately).
     'cut': the slide goes to the trash immediately; an answered feedback point records the cut."""
     if verdict not in VERDICTS:
-        raise ValueError(f"verdict must be one of {', '.join(VERDICTS)}")
+        raise UserError("self_review.bad_verdict", items=', '.join(VERDICTS))
     row, s = _slide_of(store, rid, position)
     trash_id = None
     feedback_id = None
@@ -142,7 +143,7 @@ def undo(store: Store, rid, position, actor: str = SELF_ACTOR) -> dict:
         prog = store.db.execute("SELECT * FROM review_self_progress WHERE review_id = ? AND position = ?",
                                 (row["id"], s["position"])).fetchone()
         if prog is None:
-            raise ValueError(f"review {row['id']} has no verdict for position {s['position']}")
+            raise UserError("self_review.no_verdict", id=row['id'], position=s['position'])
         if prog["verdict"] == "cut":
             if prog["trash_id"]:
                 tr.restore(store, prog["trash_id"], actor=actor)

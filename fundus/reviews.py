@@ -24,6 +24,8 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 
 from fundus import exhibits as ex
+from fundus import i18n
+from fundus.i18n import UserError, UserLookupError
 from fundus.store import ITEM_KINDS, Store
 
 REVIEW_URL = os.environ.get("FUNDUS_REVIEW_URL", "https://fundus-review.web.app").rstrip("/")
@@ -57,7 +59,7 @@ def _now() -> str:
 def _clean(t, n: int = TEXT_MAX) -> str:
     t = " ".join(str(t or "").split()) if n <= NAME_MAX else str(t or "").strip()
     if len(t) > n:
-        raise ValueError(f"text longer than {n} characters")
+        raise UserError("reviews.text_too_long", n=n)
     return t
 
 
@@ -65,7 +67,7 @@ def fid(ref) -> int:
     """Feedback id from 118, '118' or 'F-118'."""
     m = re.fullmatch(r"\s*(?:F-?)?(\d+)\s*", str(ref), re.I)
     if not m:
-        raise ValueError(f"'{ref}' is not a feedback id (F-118)")
+        raise UserError("reviews.not_feedback_id", ref=ref)
     return int(m.group(1))
 
 
@@ -74,14 +76,14 @@ def parse_name(name: str) -> tuple[str, str]:
     """('Keller', 'Anna') from 'Keller, Anna' (Name, Vorname) or 'Anna Keller'."""
     n = _clean(name, NAME_MAX)
     if not n:
-        raise ValueError("a reviewer needs a name ('Name, Vorname')")
+        raise UserError("reviews.reviewer_needs_name")
     if "," in n:
         last, first = (x.strip() for x in n.split(",", 1))
     else:
         parts = n.split(" ")
         last, first = parts[-1], " ".join(parts[:-1])
     if not last:
-        raise ValueError(f"no last name in '{name}' – write 'Name, Vorname'")
+        raise UserError("reviews.no_last_name", name=name)
     return last, first
 
 
@@ -111,7 +113,7 @@ def reviewer(store: Store, ref, org: str | None = None, create: bool = True, kin
     if isinstance(ref, int) or re.fullmatch(r"\d+", str(ref).strip()):
         row = store.db.execute("SELECT * FROM reviewer WHERE id = ?", (int(ref),)).fetchone()
         if row is None:
-            raise LookupError(f"reviewer {ref} not found")
+            raise UserLookupError("reviews.reviewer_not_found", ref=ref)
         return row
     last, first = parse_name(str(ref))
     row = store.db.execute("SELECT * FROM reviewer WHERE kind = ? AND lower(last_name) = lower(?) AND lower(first_name) = lower(?)",
@@ -121,7 +123,7 @@ def reviewer(store: Store, ref, org: str | None = None, create: bool = True, kin
             store.db.execute("UPDATE reviewer SET deleted_at = NULL WHERE id = ?", (row["id"],))
         return store.db.execute("SELECT * FROM reviewer WHERE id = ?", (row["id"],)).fetchone()
     if not create:
-        raise LookupError(f"no reviewer '{ref}'")
+        raise UserLookupError("reviews.no_reviewer", ref=ref)
     cur = store.db.execute("INSERT INTO reviewer(kind, last_name, first_name, org) VALUES (?,?,?,?)",
                            (kind, last, first, _clean(org, NAME_MAX) or None))
     store.log("reviewer", cur.lastrowid, "insert", {"kind": kind})
@@ -167,7 +169,7 @@ def _slides_for(store: Store, project: str, slides=None, set_ref=None, deck=None
         for s in slides:
             row = ex._resolve(store, s, include_internal=True, project=project)
             if row["project"] != project:
-                raise ValueError(f"slide {s} belongs to project {row['project']}, not {project}")
+                raise UserError("reviews.slide_other_project", s=s, project=row['project'], wanted=project)
             if row["id"] not in ids:
                 ids.append(row["id"])
         sets = {r[0] for r in store.db.execute(f"SELECT DISTINCT set_id FROM exhibit WHERE id IN ({','.join('?' * len(ids))})", ids)}
@@ -182,7 +184,7 @@ def _slides_for(store: Store, project: str, slides=None, set_ref=None, deck=None
         ids = [r[0] for r in store.db.execute(
             "SELECT id FROM exhibit WHERE set_id = ? ORDER BY coalesce(updated_at, created_at) DESC, id DESC", (srow["id"],))]
         return "set", srow["id"], None, ids
-    raise ValueError("give slides (marked slides), set or deck")
+    raise UserError("reviews.give_slides")
 
 
 def create(store: Store, project: str, slides=None, set_ref=None, deck=None, title: str | None = None, people=(),
@@ -192,28 +194,28 @@ def create(store: Store, project: str, slides=None, set_ref=None, deck=None, tit
     published to the review app); gemini: queue a check by Gemini (no links, nothing public). At least one of both.
     mode: 'external' (the usual review) or 'self' (Falk's own review – no links, no Gemini, no expiry)."""
     if mode not in ("external", "self"):
-        raise ValueError("mode muss 'external' oder 'self' sein")
+        raise UserError("reviews.bad_mode")
     people = [p for p in (people or []) if str(p).strip()]
     if mode == "self":
         if people:
-            raise ValueError("ein Selbst-Review ist Falks eigene Prüfung – keine Personen, keine Links")
+            raise UserError("reviews.self_no_people")
         if gemini:
-            raise ValueError("ein Selbst-Review ist Falks eigene Prüfung – kein Gemini-Check")
+            raise UserError("reviews.self_no_gemini")
         gemini = False
         model = None
         focus = []
     elif not people and not gemini:
-        raise ValueError("choose who checks: people (names) and/or gemini=true")
+        raise UserError("reviews.choose_checkers")
     from fundus import gemini as gm
     model = gm.check_model(model) if gemini else None
     focus = [f for f in (focus or (list(FOCUS[:3]) if gemini else [])) if f]
     bad = [f for f in focus if f not in FOCUS]
     if bad:
-        raise ValueError(f"unknown focus {bad}; allowed: {', '.join(FOCUS)}")
+        raise UserError("reviews.unknown_focus", bad=bad, items=', '.join(FOCUS))
     project = ex._slug(project)
     scope, set_id, seq_id, ids = _slides_for(store, project, slides, set_ref, deck)
     if not ids:
-        raise ValueError("no slides to review")
+        raise UserError("reviews.no_slides")
     if not title:
         if mode == "self":
             title = f"Selbst-Review · {datetime.now().strftime('%d.%m.%Y')}"
@@ -253,7 +255,7 @@ def create(store: Store, project: str, slides=None, set_ref=None, deck=None, tit
 
 def _grant(store: Store, rid: int, row) -> None:
     if row["kind"] != "person":
-        raise ValueError("links are for people; AI checks run without a link")
+        raise UserError("reviews.links_for_people")
     had = store.db.execute("SELECT revoked_at FROM review_access WHERE review_id = ? AND reviewer_id = ?", (rid, row["id"])).fetchone()
     if had is None:
         store.db.execute("INSERT INTO review_access(review_id, reviewer_id, token) VALUES (?,?,?)",
@@ -266,7 +268,7 @@ def _grant(store: Store, rid: int, row) -> None:
 def _review_row(store: Store, ref):
     row = store.db.execute("SELECT * FROM review WHERE id = ?", (int(ref),)).fetchone() if str(ref).isdigit() else None
     if row is None:
-        raise LookupError(f"review {ref} not found")
+        raise UserLookupError("reviews.review_not_found", ref=ref)
     return row
 
 
@@ -290,7 +292,7 @@ def scope_label(store: Store, row) -> str:
         if r and r[0]:
             return r[0]
     n = store.db.execute("SELECT count(*) FROM review_slide WHERE review_id = ?", (row["id"],)).fetchone()[0]
-    return "1 markierte Folie" if n == 1 else f"{n} markierte Folien"
+    return i18n.tr("reviews.scope.marked", n=n)
 
 
 def _brief(store: Store, row) -> dict:
@@ -377,7 +379,7 @@ def get(store: Store, ref) -> dict:
 def invite(store: Store, ref, people, actor: str = "cli") -> dict:
     row = _review_row(store, ref)
     if row["status"] == "closed":
-        raise ValueError(f"review {row['id']} is closed")
+        raise UserError("reviews.review_closed", id=row['id'])
     with store.batch(actor):
         for p in people or []:
             _grant(store, row["id"], reviewer(store, p))
@@ -392,7 +394,7 @@ def revoke(store: Store, ref, person, actor: str = "cli") -> dict:
         n = store.db.execute("UPDATE review_access SET revoked_at = ? WHERE review_id = ? AND reviewer_id = ? AND revoked_at IS NULL",
                              (_now(), row["id"], r["id"])).rowcount
         if not n:
-            raise LookupError(f"{display(r)} has no active link for review {row['id']}")
+            raise UserLookupError("reviews.no_active_link", name=display(r), id=row['id'])
         store.log("review", row["id"], "revoke", {"reviewer": r["id"]})
     return get(store, row["id"])
 
@@ -422,7 +424,7 @@ def purge(store: Store, ref, actor: str = "cli") -> dict:
 # ------------------------------------------------------------------ checks and verification stages
 def _target(kind: str, tid) -> tuple[str, str]:
     if kind not in CHECK_KINDS:
-        raise ValueError(f"check target must be one of {', '.join(CHECK_KINDS)}")
+        raise UserError("reviews.bad_check_target", items=', '.join(CHECK_KINDS))
     return kind, str(tid)
 
 
@@ -461,9 +463,9 @@ def record_check(store: Store, kind: str, tid, reviewer_row, verdict: str, note:
     support this slide, exhibit_id) or 'source' (is the source itself genuine – documents only)."""
     kind, tid = _target(kind, tid)
     if verdict not in VERDICTS:
-        raise ValueError(f"verdict must be one of {', '.join(VERDICTS)}")
+        raise UserError("reviews.bad_verdict", items=', '.join(VERDICTS))
     if aspect not in ASPECTS or (aspect == "source" and kind != "document"):
-        raise ValueError("aspect must be usage, or source for documents")
+        raise UserError("reviews.bad_aspect")
     store.db.execute("INSERT INTO item_check(target_kind, target_id, reviewer_id, verdict, note, evidence, review_id, feedback_id, "
                      "exhibit_id, aspect) VALUES (?,?,?,?,?,?,?,?,?,?)",
                      (kind, tid, reviewer_row["id"], verdict, note, evidence, review_id, feedback_id, exhibit_id, aspect))
@@ -489,29 +491,29 @@ def add(store: Store, exhibit, text: str, source: str = "owner", reviewer_ref=No
     when it comes from a person or an AI; an 'ok' check is only recorded, it opens no point. external_id makes repeated
     syncs idempotent. scope='set': a note on the whole slide set – no slide (exhibit_id NULL), review_id required."""
     if scope not in ("slide", "set"):
-        raise ValueError("scope must be 'slide' or 'set'")
+        raise UserError("reviews.bad_scope")
     if source not in ("person", "ai", "owner"):
-        raise ValueError("source must be person, ai or owner")
+        raise UserError("reviews.bad_source")
     if severity is not None and severity not in SEVERITIES:
-        raise ValueError(f"severity must be one of {', '.join(SEVERITIES)}")
+        raise UserError("reviews.bad_severity", items=', '.join(SEVERITIES))
     if weight is not None and weight not in WEIGHTS:
-        raise ValueError(f"weight must be one of {', '.join(WEIGHTS)}")
+        raise UserError("reviews.bad_weight", items=', '.join(WEIGHTS))
     if scope == "set":
         if kind != "comment":
-            raise ValueError("set notes are comments (kind must be 'comment')")
+            raise UserError("reviews.set_note_comment")
         if exhibit not in (None, ""):
-            raise ValueError("a set note has no slide – give text and review, not exhibit")
+            raise UserError("reviews.set_note_no_slide")
         if not review_id:
-            raise ValueError("a set note needs review")
+            raise UserError("reviews.set_note_needs_review")
         if target is not None:
-            raise ValueError("a set note has no check target")
+            raise UserError("reviews.set_note_no_target")
     text = _clean(text)
     if kind == "check":
         if not target or verdict not in VERDICTS:
-            raise ValueError("a check needs target (kind, id) and verdict ok | doubt | wrong")
+            raise UserError("reviews.check_needs_target")
         target = _target(*target)
     elif not text:
-        raise ValueError("feedback needs a text")
+        raise UserError("reviews.feedback_needs_text")
     if external_id:
         had = store.db.execute("SELECT id FROM feedback WHERE external_id = ?", (external_id,)).fetchone()
         if had:
@@ -522,7 +524,7 @@ def add(store: Store, exhibit, text: str, source: str = "owner", reviewer_ref=No
         rrow = reviewer(store, reviewer_ref, kind="ai") if reviewer_ref else ai_reviewer(store)
     elif source == "person":
         if reviewer_ref is None:
-            raise ValueError("feedback from a person needs the reviewer")
+            raise UserError("reviews.person_needs_reviewer")
         rrow = reviewer(store, reviewer_ref, create=False)
     v = 0 if scope == "set" else int(version or (row["current_version"] or 1))
     with store.batch(actor):
@@ -559,14 +561,14 @@ def edit_own(store: Store, ref, text: str, shape=None, weight: str | None = None
     fid_ = fid(ref)
     row = store.db.execute("SELECT * FROM feedback WHERE id = ?", (fid_,)).fetchone()
     if row is None:
-        raise LookupError(f"feedback F-{fid_} not found")
+        raise UserLookupError("reviews.feedback_not_found", fid=fid_)
     if row["source"] != "owner" or row["status"] != "open":
-        raise ValueError("Nur eigene, offene Punkte lassen sich ändern.")
+        raise UserError("reviews.own_open_only")
     text = _clean(text)
     if not text:
-        raise ValueError("feedback needs a text")
+        raise UserError("reviews.feedback_needs_text")
     if weight is not None and weight not in WEIGHTS:
-        raise ValueError(f"weight must be one of {', '.join(WEIGHTS)}")
+        raise UserError("reviews.bad_weight", items=', '.join(WEIGHTS))
     with store.batch(actor):
         new_shape = json.dumps(shape) if shape is not None else row["shape"]
         store.db.execute("UPDATE feedback SET text = ?, shape = ?, weight = ? WHERE id = ?",
@@ -583,9 +585,9 @@ def withdraw_own(store: Store, ref, actor: str = "portal") -> dict:
     fid_ = fid(ref)
     row = store.db.execute("SELECT * FROM feedback WHERE id = ?", (fid_,)).fetchone()
     if row is None:
-        raise LookupError(f"feedback F-{fid_} not found")
+        raise UserLookupError("reviews.feedback_not_found", fid=fid_)
     if row["source"] != "owner" or row["status"] != "open":
-        raise ValueError("Nur eigene, offene Punkte lassen sich ändern.")
+        raise UserError("reviews.own_open_only")
     now = _now()
     with store.batch(actor):
         store.db.execute("UPDATE feedback SET status = 'withdrawn', claimed_by = NULL, claimed_at = NULL, "
@@ -705,7 +707,7 @@ def _status_states(status):
     states = {"open": OPEN, "decision": ("decision",), "done": ("incorporated", "answered", "rejected"),
               "all": ("open", "in_progress") + OUTCOMES}
     if status not in states:
-        raise ValueError(f"status must be one of {', '.join(states)}")
+        raise UserError("reviews.bad_status", items=', '.join(states))
     return states[status]
 
 
@@ -813,7 +815,7 @@ def inbox(store: Store, project=None, set_ref=None, review=None, exhibit=None, s
             s["reviewed_versions"].append(r["version"])
         d = _fb_dict(store, r, names)
         if r["status"] == "in_progress" and r["claimed_by"] != by and not _stale(r["claimed_at"]):
-            d["locked"] = f"in Arbeit von {r['claimed_by']} seit {r['claimed_at']}"
+            d["locked"] = i18n.tr("reviews.claimed", by=r["claimed_by"], since=r["claimed_at"])
         s["items"].append(d)
     if review_verdicts:
         exhibit_of_pos = {p: e for e, p in review_slide_map.items()}
@@ -828,7 +830,7 @@ def inbox(store: Store, project=None, set_ref=None, review=None, exhibit=None, s
                 s["items"].append({"id": None, "ref": None, "review": int(review), "exhibit": eid,
                                    "version": None, "source": "owner", "author": "Falk (Selbst-Review)", "kind": "comment",
                                    "severity": None, "weight": "error", "verdict": None,
-                                   "text": "Überarbeiten ohne Notiz – nicht raten, Falk fragen", "note": None,
+                                   "text": i18n.tr("reviews.revise_without_note"), "note": None,
                                    "status": "open", "created_at": None, "scope": "slide",
                                    "needs_owner_input": True, "review_mode": "self", "slide_verdict": "fix"})
     set_notes = []
@@ -841,7 +843,7 @@ def inbox(store: Store, project=None, set_ref=None, review=None, exhibit=None, s
                                             "scope_label": scope_label(store, rr)} if rr else {})
         d.update(review_info[r["review_id"]])
         if r["status"] == "in_progress" and r["claimed_by"] != by and not _stale(r["claimed_at"]):
-            d["locked"] = f"in Arbeit von {r['claimed_by']} seit {r['claimed_at']}"
+            d["locked"] = i18n.tr("reviews.claimed", by=r["claimed_by"], since=r["claimed_at"])
         set_notes.append(d)
     for s in slides.values():
         checks: dict[tuple, list] = {}
@@ -852,7 +854,7 @@ def inbox(store: Store, project=None, set_ref=None, review=None, exhibit=None, s
             v = verification(store, k, t)
             if v["ok"] and any(d["verdict"] in ("doubt", "wrong") for d in ds):
                 for d in ds:
-                    d["conflict"] = f"{len(v['ok'])} Prüfer halten die Quelle für korrekt: " + ", ".join(x["reviewer"] for x in v["ok"])
+                    d["conflict"] = i18n.tr("reviews.conflict", n=len(v["ok"]), names=", ".join(x["reviewer"] for x in v["ok"]))
             same = {}
             for d in ds:
                 same.setdefault(d["verdict"], []).append(d)
@@ -893,28 +895,27 @@ def resolve(store: Store, ids, outcome: str, note: str, version: int | None = No
         return resolve_as_proposed(store, ids, note=note, version=version, by=by, actor=actor)
     outcome = OUTCOME_WORDS.get(str(outcome).strip().lower(), str(outcome).strip().lower())
     if outcome not in OUTCOMES:
-        raise ValueError(f"outcome must be one of {', '.join(OUTCOMES)} (eingearbeitet, beantwortet, zurückgewiesen, entscheiden)")
+        raise UserError("reviews.bad_outcome", items=', '.join(OUTCOMES))
     note = _clean(note)
     if len(note) < NOTE_MIN:
-        raise ValueError("note is required: what changed (incorporated), why not (answered/rejected) or what Falk must decide")
+        raise UserError("reviews.note_required")
     ids = [fid(i) for i in ([ids] if isinstance(ids, (str, int)) else ids or [])]
     if not ids:
-        raise ValueError("give the feedback ids (F-118)")
+        raise UserError("reviews.give_feedback_ids")
     rows = store.db.execute(f"SELECT f.*, e.current_version FROM feedback f JOIN exhibit e ON e.id = f.exhibit_id "
                             f"WHERE f.id IN ({','.join('?' * len(ids))})", ids).fetchall()
     missing = set(ids) - {r["id"] for r in rows}
     if missing:
-        raise LookupError(f"feedback {', '.join(f'F-{i}' for i in sorted(missing))} not found")
+        raise UserLookupError("reviews.feedback_list_not_found", items=", ".join(f"F-{i}" for i in sorted(missing)))
     plan = []
     for r in rows:
         rv = None
         if outcome == "incorporated":
             rv = int(version) if version is not None else r["current_version"]
             if not store.db.execute("SELECT 1 FROM exhibit_version WHERE exhibit_id = ? AND n = ?", (r["exhibit_id"], rv)).fetchone():
-                raise ValueError(f"F-{r['id']}: slide {r['exhibit_id']} has no version {rv}")
+                raise UserError("reviews.no_such_version", id=r['id'], exhibit_id=r['exhibit_id'], rv=rv)
             if rv <= r["version"]:
-                raise ValueError(f"F-{r['id']}: no newer version than the reviewed v{r['version']} – render the changed slide "
-                                 f"first (render.sh or `fundus render` registers it), or use 'answered' if nothing had to change")
+                raise UserError("reviews.no_newer_version", id=r['id'], version=r['version'])
         plan.append((r, rv))
     now = _now()
     with store.batch(actor):
@@ -948,12 +949,12 @@ def resolve_as_proposed(store: Store, ids, note: str | None = None, version: int
     than the reviewed one; points without one are reported under 'skipped' (render first) instead of failing the batch."""
     ids = [fid(i) for i in ([ids] if isinstance(ids, (str, int)) else ids or [])]
     if not ids:
-        raise ValueError("give the feedback ids (F-118)")
+        raise UserError("reviews.give_feedback_ids")
     rows = store.db.execute(f"SELECT f.*, e.current_version FROM feedback f JOIN exhibit e ON e.id = f.exhibit_id "
                             f"WHERE f.id IN ({','.join('?' * len(ids))})", ids).fetchall()
     missing = set(ids) - {r["id"] for r in rows}
     if missing:
-        raise LookupError(f"feedback {', '.join(f'F-{i}' for i in sorted(missing))} not found")
+        raise UserLookupError("reviews.feedback_list_not_found", items=", ".join(f"F-{i}" for i in sorted(missing)))
     done, skipped = [], []
     for r in rows:
         if r["status"] not in OPEN:
@@ -975,11 +976,11 @@ def accept_as_proposed(store: Store, ids, note: str | None = None, actor: str = 
     session's proposal>'; an open point gets that instruction (and loses a stale claim). Closed points are skipped."""
     ids = [fid(i) for i in ([ids] if isinstance(ids, (str, int)) else ids or [])]
     if not ids:
-        raise ValueError("give the feedback ids (F-118)")
+        raise UserError("reviews.give_feedback_ids")
     rows = store.db.execute(f"SELECT * FROM feedback WHERE id IN ({','.join('?' * len(ids))})", ids).fetchall()
     missing = set(ids) - {r["id"] for r in rows}
     if missing:
-        raise LookupError(f"feedback {', '.join(f'F-{i}' for i in sorted(missing))} not found")
+        raise UserLookupError("reviews.feedback_list_not_found", items=", ".join(f"F-{i}" for i in sorted(missing)))
     accepted, skipped = [], []
     extra = f" – {_short(note, 500)}" if (note or "").strip() else ""
     with store.batch(actor):
@@ -1003,7 +1004,7 @@ def reopen(store: Store, ref, instruction: str | None = None, actor: str = "port
     i = fid(ref)
     row = store.db.execute("SELECT * FROM feedback WHERE id = ?", (i,)).fetchone()
     if row is None:
-        raise LookupError(f"feedback F-{i} not found")
+        raise UserLookupError("reviews.feedback_not_found", fid=i)
     instr = _clean(instruction) or None
     with store.batch(actor):
         store.db.execute("UPDATE feedback SET status = 'open', claimed_by = NULL, claimed_at = NULL, "
@@ -1133,13 +1134,13 @@ def link_items(store: Store, exhibit, items, remove: bool = False, actor: str = 
     and series as data shown on the slide. Manual links survive re-renders (rule links are recomputed)."""
     from fundus import locks
     e = ex._resolve(store, exhibit, include_internal=True)
-    locks.guard_exhibit(store, e["id"], "changing its linked sources and data")
+    locks.guard_exhibit(store, e["id"], i18n.lazy("locks.what.changing_links"))
     done = []
     with store.batch(actor):
         for it in [items] if isinstance(items, str) else items or []:
             m = re.fullmatch(r"\s*([a-z]+)\s*[:#/ ]\s*([\w.-]+)\s*", str(it))
             if not m:
-                raise ValueError(f"'{it}' – write kind:id, e.g. observation:123, series:bfs-genai-use-ch, document:45")
+                raise UserError("reviews.bad_target_ref", it=it)
             kind = m.group(1).lower()
             if kind == "dataset":           # a whole dataset the slide's analysis rests on (fundus.datasets)
                 tid = m.group(2).removeprefix("dataset:")
@@ -1147,7 +1148,7 @@ def link_items(store: Store, exhibit, items, remove: bool = False, actor: str = 
                 kind, tid = _target(kind, m.group(2))
             key = tid if kind == "series" else int(tid)
             if not store.db.execute(f"SELECT 1 FROM {kind} WHERE id = ?", (key,)).fetchone():
-                raise LookupError(f"{kind} {tid} not found")
+                raise UserLookupError("reviews.target_not_found", kind=kind, tid=tid)
             role = "source" if kind == "document" else "data"
             if remove:
                 store.db.execute("DELETE FROM exhibit_link WHERE exhibit_id = ? AND target_kind = ? AND target_id = ? AND role = ?",
@@ -1234,8 +1235,16 @@ def open_counts(store: Store, project: str | None = None) -> dict:
 
 # ------------------------------------------------------------------ verification stage of a slide
 LEVELS = {"not_needed": 2, "no_sources": 0, "unchecked": 0, "changed": 1, "open": 1, "incorporated": 2, "checked": 2, "confirmed": 3}
-STAGE_LABEL = {"not_needed": "keine Quellen nötig", "no_sources": "Quellen fehlen", "unchecked": "ungeprüft", "changed": "seit Prüfung geändert", "open": "offene Punkte",
-               "incorporated": "eingearbeitet", "checked": "geprüft", "confirmed": "bestätigt"}
+STAGE_LABEL = {"not_needed": i18n.lazy("reviews.stage.not_needed"), "no_sources": i18n.lazy("reviews.stage.no_sources"),
+               "unchecked": i18n.lazy("reviews.stage.unchecked"), "changed": i18n.lazy("reviews.stage.changed"),
+               "open": i18n.lazy("reviews.stage.open"), "incorporated": i18n.lazy("reviews.stage.incorporated"),
+               "checked": i18n.lazy("reviews.stage.checked"), "confirmed": i18n.lazy("reviews.stage.confirmed")}
+
+
+def stage_label(stage: str | None) -> str | None:
+    """The word for a verification stage in the request's language (German without a request: MCP, CLI)."""
+    lbl = STAGE_LABEL.get(stage) if stage else None
+    return str(lbl) if lbl is not None else None
 _DIGITS = re.compile(r"(?<![\w.,])\d+(?:[.,]\d+)?")
 
 
@@ -1446,7 +1455,7 @@ def slide_status(store: Store, project: str | None = None, ids: list[int] | None
             stage = "checked"
         if stage in ("incorporated", "checked") and (c["person_ok"] or d_fb["persons"] or eid in done_by):
             stage = "confirmed"          # level 3: incorporated or checked, and an invited person confirmed or went through it
-        label = STAGE_LABEL.get(stage) if stage else None
+        label = stage_label(stage)
         if stage and foreign.get(eid):
             stage, label = _apply_foreign(info, stage, label, foreign[eid], r["chash"])
         info["stage"] = stage
@@ -1459,7 +1468,7 @@ def slide_status(store: Store, project: str | None = None, ids: list[int] | None
             f"WHERE p.exhibit_id IN ({','.join('?' * len(idl))}) ORDER BY v.n", idl):
         if r["exhibit_id"] in out:
             o = out[r["exhibit_id"]]
-            o["verified"] = {"version": r["n"], "stage": r["stage"], "level": r["level"], "label": STAGE_LABEL.get(r["stage"]),
+            o["verified"] = {"version": r["n"], "stage": r["stage"], "level": r["level"], "label": stage_label(r["stage"]),
                              "pinned_at": r["pinned_at"], "is_current": r["n"] == o["version"]}
     return out
 
@@ -1488,13 +1497,13 @@ def _apply_foreign(info: dict, stage: str, label: str | None, notes: list, chash
         info["foreign"] = {"stage": hit["stage"], "level": hit["level"], "origin": hit["origin"], "checked_at": hit["checked_at"],
                            "reviewers": json.loads(hit["reviewers"]) if hit["reviewers"] else [], "received": hit["received_id"]}
         if stage != "open" and LEVELS.get(stage, 0) < (hit["level"] or 0) and hit["stage"] in LEVELS:
-            word = "bestätigt" if hit["stage"] == "confirmed" else "geprüft"
-            return hit["stage"], f"{word} bei {hit['origin']}"
+            code = "reviews.stage.confirmed_at" if hit["stage"] == "confirmed" else "reviews.stage.checked_at"
+            return hit["stage"], i18n.tr(code, origin=hit["origin"])
         return stage, label
     if good:
         info["foreign_lapsed"] = {"origin": good[0]["origin"], "stage": good[0]["stage"], "checked_at": good[0]["checked_at"]}
         if stage in ("unchecked", "no_sources"):
-            return "changed", f"seit Prüfung bei {good[0]['origin']} geändert"
+            return "changed", i18n.tr("reviews.stage.changed_at", origin=good[0]["origin"])
     return stage, label
 
 

@@ -1,7 +1,9 @@
 /**
- * DOM-Helfer ohne innerHTML. Text nur über textContent.
+ * DOM-Helfer ohne innerHTML. Text nur über textContent. Standardtexte (Ja/Abbrechen, Grafik/Tabelle …) aus common.*.
  */
+// i18n: done
 import { STATES, norm } from './state.js';
+import { t } from './i18n.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -33,8 +35,8 @@ export function svgEl(tag, attrs, ...children) {
 
 /** Keine ausführbaren Ziele aus Daten: javascript:, data:, vbscript: (nach Entfernen von Steuer- und Leerzeichen). */
 export function safeHref(v) {
-  const t = String(v ?? '').replace(/[\u0000-\u0020\u007f-\u009f]/g, '').toLowerCase();
-  return !/^(javascript|data|vbscript):/.test(t);
+  const s = String(v ?? '').replace(/[\u0000-\u0020\u007f-\u009f]/g, '').toLowerCase();
+  return !/^(javascript|data|vbscript):/.test(s);
 }
 
 function applyAttrs(node, attrs) {
@@ -128,7 +130,7 @@ export function card({ title, accent, sub, flat, tools, cls }, ...body) {
 }
 
 /** Segment-Control (radiogroup). onChange(value). Gibt {el, set(value)} zurück. */
-export function segmented(options, value, onChange, label = 'Auswahl') {
+export function segmented(options, value, onChange, label = t('common.label.choice')) {
   const group = el('div.seg', { role: 'radiogroup', 'aria-label': label });
   const buttons = options.map((o) => {
     const b = el('button.seg__btn', { type: 'button', role: 'radio', 'aria-checked': String(o.value === value) },
@@ -152,8 +154,8 @@ export function segmented(options, value, onChange, label = 'Auswahl') {
  */
 export function chartFrame({ title, accent, sub, tools, legend, hint }) {
   const root = el('div.chart', { 'data-mode': 'chart' });
-  const toggle = segmented([{ value: 'chart', label: 'Grafik' }, { value: 'table', label: 'Tabelle' }], 'chart',
-    (v) => { root.dataset.mode = v; }, 'Darstellung');
+  const toggle = segmented([{ value: 'chart', label: t('common.chart.chart') }, { value: 'table', label: t('common.chart.table') }], 'chart',
+    (v) => { root.dataset.mode = v; }, t('common.chart.mode'));
   const head = el('div.chart__head', title ? headline('h3', title, accent) : null,
     el('div.chart__tools', tools ?? null, toggle.el));
   root.append(head);
@@ -177,7 +179,7 @@ export function dataTable(columns, rows, opts = {}) {
   const thead = el('thead', el('tr', columns.map((c) => el('th', { class: c.num ? 'num' : null, scope: 'col' }, c.label))));
   const tbody = el('tbody');
   if (!rows.length) {
-    tbody.append(el('tr', el('td', { colspan: String(columns.length), 'data-label': '' }, el('span.muted', opts.empty ?? 'Keine Daten'))));
+    tbody.append(el('tr', el('td', { colspan: String(columns.length), 'data-label': '' }, el('span.muted', opts.empty ?? t('common.empty.no_data')))));
   }
   for (const r of rows) {
     const tr = el('tr', { class: opts.rowClass ? opts.rowClass(r) : null });
@@ -206,7 +208,7 @@ export function legend(items) {
   return l;
 }
 
-export function emptyNote(text = 'Keine Daten') {
+export function emptyNote(text = t('common.empty.no_data')) {
   return el('div.empty', mark('unknown'), text);
 }
 
@@ -227,10 +229,10 @@ export const DUR = () => (reducedMotion() ? 0 : 220);
  * Bestätigung im Circle-Stil (kein window.confirm): <dialog> mit Titel, Text, zwei Knöpfen.
  * Gibt ein Promise<boolean> zurück.
  */
-export function confirmDialog({ title, text, confirmLabel = 'Ja', cancelLabel = 'Abbrechen' }) {
+export function confirmDialog({ title, text, confirmLabel = t('common.action.yes'), cancelLabel = t('common.action.cancel') }) {
   return new Promise((resolve) => {
     const dlg = el('dialog.dialog');
-    const h = headline('h3', title ?? 'Sicher?');
+    const h = headline('h3', title ?? t('common.confirm.title'));
     const yes = el('button.btn.btn--primary', { type: 'button' }, confirmLabel);
     const no = el('button.btn', { type: 'button' }, cancelLabel);
     dlg.append(el('div.dialog__body', h, text ? el('p.secondary', text) : null, el('div.row.dialog__actions', no, yes)));
@@ -266,14 +268,14 @@ export function dialogKeys(dlg, fn) {
 }
 
 export function fullscreenToggle(target, cls = 'is-full') {
-  const btn = el('button.btn.fs-toggle', { type: 'button', 'aria-pressed': 'false', title: 'Vollbild (Taste F)' });
+  const btn = el('button.btn.fs-toggle', { type: 'button', 'aria-pressed': 'false', title: t('common.fullscreen.title') });
   const corners = [];
   const full = () => document.fullscreenElement ?? document.webkitFullscreenElement ?? null;
   const set = (on) => {
     target.classList.toggle(cls, on);
     btn.setAttribute('aria-pressed', String(on));
-    btn.textContent = on ? '⤡ Verkleinern' : '⤢ Vollbild';
-    corners.forEach((c) => { c.textContent = on ? '⤡' : '⤢'; c.title = on ? 'Verkleinern' : 'Vollbild'; c.setAttribute('aria-label', c.title); });
+    btn.textContent = on ? `⤡ ${t('common.fullscreen.exit')}` : `⤢ ${t('common.fullscreen.enter')}`;
+    corners.forEach((c) => { c.textContent = on ? '⤡' : '⤢'; c.title = on ? t('common.fullscreen.exit') : t('common.fullscreen.enter'); c.setAttribute('aria-label', c.title); });
   };
   const toggle = async () => {
     const on = !target.classList.contains(cls);

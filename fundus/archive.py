@@ -13,6 +13,7 @@ from __future__ import annotations
 from datetime import datetime
 
 from fundus import exhibits as ex
+from fundus.i18n import UserError
 from fundus.store import Store
 
 
@@ -35,7 +36,7 @@ def _ids(store: Store, target: str, refs, project: str | None = None) -> list[in
         for r in refs:
             out += [x[0] for x in store.db.execute("SELECT id FROM exhibit WHERE project = ?", (ex._slug(r),))]
         return out
-    raise ValueError("target: slide | set | project")
+    raise UserError("archive.bad_target")
 
 
 def archive(store: Store, target: str, refs, project: str | None = None, actor: str = "cli") -> dict:
@@ -43,7 +44,7 @@ def archive(store: Store, target: str, refs, project: str | None = None, actor: 
     with store.batch(actor):
         ids = _ids(store, target, refs, project)
         if any(store.db.execute("SELECT 1 FROM exhibit WHERE id = ? AND project = ?", (i, ex.TRASH_PROJECT)).fetchone() for i in ids):
-            raise ValueError("a slide in the trash cannot be archived – restore it first")
+            raise UserError("archive.in_trash")
         n = 0
         for i in ids:
             n += store.db.execute("UPDATE exhibit SET archived_at = ?, archived_by = ? WHERE id = ? AND archived_at IS NULL",

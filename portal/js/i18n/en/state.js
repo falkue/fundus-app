@@ -1,0 +1,22 @@
+// State words (lib/state.js; WP-I0).
+export default {
+  'state.word.ok': 'running',
+  'state.word.warn': 'Attention',
+  'state.word.crit': 'Critical',
+  'state.word.off': 'Off on purpose',
+  'state.word.unknown': 'No data',
+  'state.alt.ok': 'up to date',
+  'state.alt.warn': 'Attention',
+  'state.alt.crit': 'Critical',
+  'state.alt.off': 'off',
+  'state.alt.unknown': 'unknown',
+  'state.severity.crit': 'Critical',
+  'state.severity.high': 'High',
+  'state.severity.med': 'Medium',
+  'state.severity.low': 'Low',
+  'state.behind.none': 'up to date',
+  'state.behind.patch': 'Patch',
+  'state.behind.minor': 'Minor',
+  'state.behind.major': 'Major',
+  'state.behind.unknown': 'unknown',
+};

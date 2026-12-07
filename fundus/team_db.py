@@ -9,6 +9,7 @@ import json
 import sqlite3
 from datetime import datetime, timezone
 
+from fundus.i18n import UserError
 from fundus.store import Store
 
 NOW_FMT = "seconds"
@@ -32,13 +33,13 @@ def _rows(rows) -> list[dict]:
 def _check_fields(fields: dict, allowed: tuple[str, ...], where: str) -> None:
     unknown = set(fields) - set(allowed)
     if unknown:
-        raise ValueError(f"Unbekannte Felder in {where}: {', '.join(sorted(unknown))} – "
-                         f"erlaubt: {', '.join(allowed)}")
+        raise UserError("team_db.unknown_fields", where=where, fields=', '.join(sorted(unknown)),
+                        allowed=', '.join(allowed))
 
 
 def _check_kind(kind, allowed, what):
     if kind not in allowed:
-        raise ValueError(f"Ungültige {what}: {kind!r} – erlaubt: {', '.join(allowed)}")
+        raise UserError("team_db.invalid_value", what=what, kind=repr(kind), allowed=', '.join(allowed))
 
 
 def add_team(store: Store, team_id: str, project: str, owner_uid: str, *, role: str,

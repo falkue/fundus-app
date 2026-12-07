@@ -16,7 +16,7 @@ import sys
 import time
 from pathlib import Path
 
-from fundus import config, metrics
+from fundus import config, i18n, metrics
 from fundus.store import Store
 
 OUT = Path(__file__).resolve().parent.parent / "portal" / "data" / "stats.json"
@@ -38,17 +38,17 @@ def app_entry(m: dict) -> dict:
     reasons, state = [], "ok"
     if not mcp.get("ok"):
         state = "crit"
-        reasons.append(f"MCP-Server nicht erreichbar ({mcp.get('error') or 'keine Antwort'})")
+        reasons.append(i18n.tr("stats_export.mcp_unreachable", error=mcp.get("error") or i18n.tr("stats_export.no_answer")))
     for u in ("fundus-snapshot.timer", "fundus-import.timer"):
         if (units.get(u) or {}).get("active") != "active":
             state = "warn" if state == "ok" else state
-            reasons.append(f"{u} nicht aktiv")
+            reasons.append(i18n.tr("stats_export.unit_inactive", unit=u))
     if imp.get("result") not in (None, "", "success"):
         state = "warn" if state == "ok" else state
-        reasons.append(f"letzter nächtlicher Import: {imp.get('result')} (Exit {imp.get('exitStatus')})")
+        reasons.append(i18n.tr("stats_export.import_failed", result=imp.get("result"), exit=imp.get("exitStatus")))
     if snap is None or (snap > 3 and snap_current is not True):   # unchanged content = no new snapshot needed
         state = "warn" if state == "ok" else state
-        reasons.append("kein aktueller Datenbank-Snapshot" if snap is None else f"Snapshot {snap} h alt")
+        reasons.append(i18n.tr("stats_export.no_snapshot") if snap is None else i18n.tr("stats_export.snapshot_age", hours=snap))
     act = m.get("activity") or {}
     calls = act.get("toolCallsByDay") or []
     ex = m.get("exhibits") or {}

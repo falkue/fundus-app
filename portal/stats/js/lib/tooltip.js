@@ -6,6 +6,7 @@
  *   show(event|{clientX, clientY}|Element, {title, rows:[[label, value]], note})
  *   move(event) · hide() · bind(d3Selection, content(d)) · bindEl(htmlElement, content())
  */
+// i18n: done – no UI text (content comes from callers)
 import { computePosition, offset, flip, shift } from '@floating-ui/dom';
 import { el, clear } from './dom.js';
 
@@ -24,10 +25,10 @@ function virtual() {
 }
 function position() {
   raf = 0;
-  const t = node();
-  if (!t || t.dataset.show !== 'true') return;
-  computePosition(virtual(), t, { placement: 'top', strategy: 'fixed', middleware: [offset(10), flip(), shift({ padding: 8 })] })
-    .then(({ x, y }) => { t.style.left = `${x}px`; t.style.top = `${y}px`; });
+  const box = node();
+  if (!box || box.dataset.show !== 'true') return;
+  computePosition(virtual(), box, { placement: 'top', strategy: 'fixed', middleware: [offset(10), flip(), shift({ padding: 8 })] })
+    .then(({ x, y }) => { box.style.left = `${x}px`; box.style.top = `${y}px`; });
 }
 function setAnchor(src) {
   if (src instanceof Element) anchor = { el: src, x: 0, y: 0 };
@@ -35,19 +36,19 @@ function setAnchor(src) {
 }
 
 export function show(src, content) {
-  const t = node();
-  if (!t) return;
-  clear(t);
-  if (typeof content === 'string') t.append(el('div.tooltip__title', content));
+  const box = node();
+  if (!box) return;
+  clear(box);
+  if (typeof content === 'string') box.append(el('div.tooltip__title', content));
   else if (content) {
-    if (content.title) t.append(el('div.tooltip__title', content.title));
+    if (content.title) box.append(el('div.tooltip__title', content.title));
     for (const [k, v] of content.rows ?? []) {
       if (v === undefined) continue;
-      t.append(el('div.tooltip__row', el('span', k), el('span', v === null ? '–' : (v instanceof Node ? v : String(v)))));
+      box.append(el('div.tooltip__row', el('span', k), el('span', v === null ? '–' : (v instanceof Node ? v : String(v)))));
     }
-    if (content.note) t.append(el('div.tooltip__note', content.note));
+    if (content.note) box.append(el('div.tooltip__note', content.note));
   }
-  t.dataset.show = 'true';
+  box.dataset.show = 'true';
   setAnchor(src);
   position();
 }
@@ -55,7 +56,7 @@ export function move(src) {
   setAnchor(src);
   if (!raf) raf = requestAnimationFrame(position);
 }
-export function hide() { const t = node(); if (t) t.dataset.show = 'false'; }
+export function hide() { const box = node(); if (box) box.dataset.show = 'false'; }
 
 /** D3-Selektion: Zeiger- und Fokus-Tooltips. */
 export function bind(selection, content) {

@@ -90,6 +90,7 @@
 .dk-pchip__x:focus-visible { outline: 2px solid var(--color-focus); }
 .dk-passign { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; flex: 1 1 100%; }
 .dk-passign[hidden] { display: none; }
+.dk-cov-toggle[hidden] { display: none; }   /* WP-T: .btn sets display and overrode hidden (coverage toggle) */
 .dk-passign__in { flex: 1 1 240px; max-width: 360px; min-width: 0; }
 /* Projektseite: Abschnitt „Daten“ unter den Folien */
 .fg-data { margin-top: var(--space-6, 32px); padding-top: var(--space-4); border-top: 1px solid var(--color-border); }
@@ -458,6 +459,7 @@
 .ph-face { position: absolute; right: 8px; bottom: 8px; font-size: 12px; line-height: 1; padding: 3px 6px; border-radius: 999px; background: var(--color-window); color: var(--color-text); opacity: .9; }
 .ph-play { position: absolute; left: 8px; top: 8px; font-size: 12px; font-weight: 600; line-height: 1; padding: 4px 7px; border-radius: 999px; background: rgba(0,0,0,.66); color: #fff; font-variant-numeric: tabular-nums; }
 .ph-video { background: #000; max-width: 100%; max-height: 100%; }
+.fg-lb__img[hidden] { display: none; }   /* WP-T: display:block overrode hidden – an empty video player showed under every photo */
 .ph-lightbox .fg-lb__main { grid-template-columns: minmax(0, 1fr) 380px; }
 .ph-titlebar { display: flex; align-items: center; gap: var(--space-2); }
 .ph-field { font-size: 13px; }
@@ -1008,7 +1010,7 @@ a.dk-lin__node:focus { outline: none; }
   .dk-facets.is-open { transform: none; visibility: visible; }
   .dk-facets__close { display: inline-flex; }
   .dk-ov, .dk-arch__two, .dk-edit__grid { grid-template-columns: minmax(0, 1fr); }
-  .dk-tt { grid-template-columns: 220px minmax(0, 1fr); }
+  .dk-tt:not(.dk-tt--one) { grid-template-columns: 220px minmax(0, 1fr); }   /* WP-T: one table keeps the full width */
 }
 @media (max-width: 760px) {
   .dk-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -1315,7 +1317,7 @@ a.fo-row:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 
 .fg-insp__body { padding: 12px; display: flex; flex-direction: column; gap: 12px; }
 .fg-insp__img { width: 100%; aspect-ratio: 16 / 9; object-fit: contain; background: var(--bg-subtle); border: 1px solid var(--color-border); border-radius: 4px; cursor: zoom-in; }
 .fg-insp__title { font-size: 15px; line-height: 21px; }
-.fg-insp__stage p { margin-top: 4px; }
+.fg-insp__stage p { margin-top: 4px; white-space: pre-line; }   /* WP-T: one reason per line, as in the large view (.fg-lb__why) */
 .fg-insp__vhead { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .fg-insp__vstrip { display: flex; gap: 4px; flex-wrap: wrap; }
 .fg-insp__v { all: unset; cursor: pointer; font-size: 11px; min-width: 24px; text-align: center; padding: 2px 5px; border: 1px solid var(--color-border); border-radius: 3px; color: var(--color-text-secondary); }
@@ -1522,6 +1524,7 @@ select.input { padding-right: 26px; background-image: url("data:image/svg+xml,%3
 .bl-body--insp { grid-template-columns: 210px minmax(0, 1fr) 380px; }
 .bl-facets { overflow-y: auto; border-right: 1px solid var(--color-border); background: var(--color-surface-muted); padding: 8px 10px 16px; scrollbar-width: thin; }
 .bl-fsec { margin-bottom: 12px; display: flex; flex-direction: column; }
+.bl-fsec > p { overflow-wrap: anywhere; min-width: 0; }   /* WP-T: long tokens such as fundus_update_targets(…) in the left column (#belege?due=1) */
 .bl-fsec__t { font-family: var(--font-sans); font-size: 10.5px; font-weight: 600; letter-spacing: var(--label-tracking); text-transform: uppercase; color: var(--color-text-muted); margin: 4px 0 3px; }
 .bl-fopt { display: flex; align-items: center; gap: 6px; font-size: 12.5px; min-height: 22px; cursor: pointer; border-radius: 3px; padding: 0 2px; }
 .bl-fopt:hover { background: var(--color-hover); }
@@ -1679,7 +1682,8 @@ th.dk-c-title { width: auto; }
 .dk-insp__title { font-family: var(--font-sans); font-size: 15px; font-weight: 600; line-height: 1.35; margin: 0; overflow-wrap: anywhere; }
 .dk-insp__sum { margin: 0; font-size: 12.5px; line-height: 1.45; color: var(--color-text-secondary); display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; }
 .dk-insp__btns { display: flex; flex-wrap: wrap; gap: 6px; }
-.dk-cols { display: grid; grid-template-columns: minmax(90px, 40%) minmax(0, 1fr); margin: 0; font-size: 12px; }
+/* WP-T: inspector list only – `.dk-cols` also names the column table of Datensatz › Tabellen und Spalten, which the grid tore apart */
+dl.dk-cols { display: grid; grid-template-columns: minmax(90px, 40%) minmax(0, 1fr); margin: 0; font-size: 12px; }
 .dk-cols dt { font-family: var(--font-mono); font-size: 11.5px; padding: 3px 8px 3px 0; border-top: 1px solid var(--color-border); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dk-cols dd { margin: 0; padding: 3px 0; border-top: 1px solid var(--color-border); color: var(--color-text-secondary); overflow-wrap: anywhere; }
 .dk-insp__sql { margin: 0; padding: 8px 10px; font-family: var(--font-mono); font-size: 11.5px; line-height: 1.5; background: var(--bg-subtle); border-radius: var(--radius-sm); white-space: pre-wrap; overflow-wrap: anywhere; cursor: copy; }
@@ -1910,3 +1914,14 @@ button.fg-lock-badge:focus-visible { outline: 2px solid var(--color-focus, var(-
 .fg-insp__notes-ta { width: 100%; box-sizing: border-box; font: inherit; font-size: 13px; resize: vertical; min-height: 6em; max-height: 12em; }
 .dv-card .table td, .dv-card .table th { white-space: nowrap; }
 .dv-card .table td:last-child { text-align: right; width: 1%; padding-right: 24px; }
+
+/* ---------------------------------------------------------------- Sprache (0.3.8 WP-I0)
+   Sprachwahl als zweite Zeile unter Hell/Dunkel, gleich breit wie die Theme-Leiste (Platz für das Zahnrad rechts);
+   logische Eigenschaften, damit eine Sprache mit dir="rtl" später nichts umbauen muss. Silbentrennung nach <html lang>. */
+.sidebar__footrow--lang { margin-block-start: calc(var(--space-2) * -0.5); }
+.lang-toggle { display: flex; flex: 1; min-width: 0; gap: 2px; padding: 2px; margin-inline-end: calc(30px + var(--space-2)); background: var(--color-selected); border-radius: 7px; }
+.lang-toggle button { flex: 1; min-width: 0; font: inherit; font-size: 11px; height: 20px; padding: 0 7px; border: 0; border-radius: 5px; background: transparent; color: var(--color-text-secondary); cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lang-toggle button[aria-pressed="true"] { background: var(--color-surface); color: var(--color-text); font-weight: 600; box-shadow: 0 0 0 .5px var(--color-border-strong); }
+.lang-toggle button:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; }
+.lang-toggle__select { flex: 1; min-width: 0; font: inherit; font-size: 11px; height: 24px; border: 0; border-radius: 5px; background: var(--color-surface); color: var(--color-text); }
+.small, .muted, p, .alert, .lede { hyphens: auto; -webkit-hyphens: auto; }

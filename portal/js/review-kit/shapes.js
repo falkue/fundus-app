@@ -9,6 +9,7 @@
  *   text:           {tool, x, y}                        (Kurztext kommt aus dem Notiztext)
  * Die Koordinatenformat-Konvention 0–1 und die bisherigen Formen (rect, ellipse, arrow, pen mit pts) bleiben unverändert.
  */
+// i18n: done
 const NS = 'http://www.w3.org/2000/svg';
 export const W = 1600, H = 900;
 export const TOOLS = ['rect', 'ellipse', 'arrow', 'pen', 'text'];

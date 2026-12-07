@@ -1,16 +1,15 @@
 /**
  * Reihenfolge der Projekte und – mit derselben Wahl – der Foliensätze (Präsentationen) in jedem Projekt (Falk, 20.11.2026):
  * A–Z, Z–A, neueste/älteste zuerst. Die Wahl speichert Fundus für alle Geräte (project_sort, /api/portal/settings).
- * Namen vergleichen numerisch, damit „02 …“ vor „10 …“ steht.
+ * Namen vergleichen numerisch, damit „02 …“ vor „10 …“ steht (Collator der aktiven Sprache, lib/i18n.js).
  */
+// i18n: done
+import { t, collator } from './i18n.js';
 
-export const SORTS = [
-  { value: 'name_asc', label: 'A–Z' }, { value: 'name_desc', label: 'Z–A' },
-  { value: 'created_desc', label: 'Neueste zuerst' }, { value: 'created_asc', label: 'Älteste zuerst' },
-];
+export const SORTS = ['name_asc', 'name_desc', 'created_desc', 'created_asc'].map((value) => ({ value, label: t(`common.sort.${value}`) }));
 
 const nameOf = (x) => x.title || x.project || x.slug || '';
-const byName = (a, b) => nameOf(a).localeCompare(nameOf(b), 'de', { sensitivity: 'base', numeric: true });
+const byName = (a, b) => collator.compare(nameOf(a), nameOf(b));
 
 /** Kopie von list (Projekte oder Foliensätze, je mit title und created_at) in der gewählten Reihenfolge. */
 export function sortedBy(list, sort) {

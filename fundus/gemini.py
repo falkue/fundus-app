@@ -38,6 +38,8 @@ from pathlib import Path
 
 import fundus.log
 from fundus import config as _config
+from fundus import i18n
+from fundus.i18n import UserError, UserLookupError
 from fundus.store import Store
 
 log = fundus.log.get(__name__)
@@ -55,10 +57,10 @@ API_BACKEND = _VX["api_backend"]   # where an API key goes: gemini (AI Studio) |
 
 # (id, label, note) – strongest first; all answered a test call on 25.10.2026 (global endpoint)
 MODELS = [
-    ("gemini-4-argon", "Gemini 4 (Argon)", "neuestes und stärkstes Modell, allgemein verfügbar"),
-    ("gemini-3.1-pro-preview", "Gemini 3.1 Pro (Preview)", "starkes Denkmodell, Vorschau"),
-    ("gemini-3.8-flash", "Gemini 3.8 Flash", "schnell und günstig, für grosse Decks"),
-    ("gemini-3.5-flash", "Gemini 3.5 Flash", "älteres Flash-Modell"),
+    ("gemini-4-argon", "Gemini 4 (Argon)", i18n.lazy("gemini.model_note.argon")),
+    ("gemini-3.1-pro-preview", "Gemini 3.1 Pro (Preview)", i18n.lazy("gemini.model_note.pro_preview")),
+    ("gemini-3.8-flash", "Gemini 3.8 Flash", i18n.lazy("gemini.model_note.flash")),
+    ("gemini-3.5-flash", "Gemini 3.5 Flash", i18n.lazy("gemini.model_note.flash_old")),
 ]
 BUILTIN_MODELS = list(MODELS)
 if _VX["models"]:
@@ -99,15 +101,15 @@ def api_key() -> str | None:
 
 def models() -> dict:
     return {"enabled": ENABLED, "default": DEFAULT, "location": LOCATION,
-            "models": [{"id": i, "label": l, "note": n} for i, l, n in MODELS]}
+            "models": [{"id": i, "label": l, "note": str(n)} for i, l, n in MODELS]}
 
 
 def check_model(model: str | None) -> str:
     if not ENABLED:
-        raise ValueError("Gemini is switched off in this Fundus (vertex_enabled = false; portal: Verwaltung → Gemini)")
+        raise UserError("gemini.switched_off")
     m = (model or DEFAULT).strip()
     if m not in {i for i, _, _ in MODELS}:
-        raise ValueError(f"unknown Gemini model '{m}'; available: {', '.join(i for i, _, _ in MODELS)}")
+        raise UserError("gemini.unknown_model", m=m, items=", ".join(i for i, _, _ in MODELS))
     return m
 
 
@@ -237,7 +239,7 @@ def check(model: str | None = None, call: bool = True) -> dict:
     try:
         if kind == "api_key":
             if not api_key():
-                raise RuntimeError("no Gemini API key stored (vertex_api_key) – enter one in the portal: Verwaltung → Gemini")
+                raise CodedRuntimeError("gemini.no_api_key")
         else:
             token()
         rep["checks"]["credentials"] = {"ok": True, "kind": kind}
@@ -291,6 +293,22 @@ class SearchLimit(RuntimeError):
     """Gemini ran out of tool calls (too many web searches) before answering."""
 
 
+class SearchLimitError(i18n.CodedError, SearchLimit):
+    """SearchLimit with a message code (fundus.i18n): the text follows the request's language."""
+
+    def __init__(self, code: str, **vars):
+        self._init_coded(code, vars)
+        SearchLimit.__init__(self, self.text())
+
+
+class CodedRuntimeError(i18n.CodedError, RuntimeError):
+    """A RuntimeError with a message code (fundus.i18n)."""
+
+    def __init__(self, code: str, **vars):
+        self._init_coded(code, vars)
+        RuntimeError.__init__(self, self.text())
+
+
 def generate(model: str, parts: list, schema: dict, max_tokens: int = 16384, search: bool = False) -> tuple[dict, dict]:
     """One structured call: returns (parsed JSON answer, usage metadata; with search=True Google Search grounding is on and
     usage['searches'] counts the web queries). Retries rate limits and server errors."""
@@ -316,8 +334,8 @@ def generate(model: str, parts: list, schema: dict, max_tokens: int = 16384, sea
             text = "".join(p.get("text", "") for p in (c.get("content") or {}).get("parts", []) if not p.get("thought"))
             if not text:
                 if c.get("finishReason") == "TOO_MANY_TOOL_CALLS":
-                    raise SearchLimit("too many web searches")
-                raise RuntimeError(f"empty answer (finish {c.get('finishReason')})")
+                    raise SearchLimitError("gemini.too_many_searches")
+                raise CodedRuntimeError("gemini.empty_answer", reason=c.get('finishReason'))
             usage = dict(d.get("usageMetadata") or {})
             usage["searches"] = len((c.get("groundingMetadata") or {}).get("webSearchQueries") or [])
             return json.loads(text), usage
@@ -353,7 +371,7 @@ def html_text(raw: str) -> str:
 def pdf_text(data: bytes) -> str:
     out = subprocess.run(["pdftotext", "-layout", "-enc", "UTF-8", "-", "-"], input=data, capture_output=True, timeout=120)
     if out.returncode != 0:
-        raise RuntimeError(f"pdftotext: {out.stderr.decode()[:200]}")
+        raise CodedRuntimeError("gemini.pdftotext_failed", error=out.stderr.decode()[:200])
     pages = out.stdout.decode("utf-8", "replace").split("\f")
     return "\n".join(f"[Page {i}]\n{p.strip()}" for i, p in enumerate(pages, 1) if p.strip())
 
@@ -946,7 +964,7 @@ def run_review(db_path, rid: int, retry: bool = False) -> dict:
     try:
         row = st.db.execute("SELECT * FROM review WHERE id = ?", (rid,)).fetchone()
         if row is None or not row["gemini_state"]:
-            raise LookupError(f"review {rid} has no Gemini check")
+            raise UserLookupError("gemini.no_check", rid=rid)
         review = {"id": rid, "title": row["title"], "scope": row["scope"], "focus": json.loads(row["focus"]) if row["focus"] else None}
         model = check_model(row["gemini_model"])
         slides = [dict(r) for r in st.db.execute("SELECT position, exhibit_id, version FROM review_slide WHERE review_id = ? "

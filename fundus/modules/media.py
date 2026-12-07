@@ -14,6 +14,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from fundus import i18n
 from fundus import mcp_server as srv
 
 from fundus.modules import Module, Route
@@ -61,18 +62,18 @@ def photo_one(st: Store, ref: str = "", action: str = "get", exhibit: str | None
     if action == "use":
         return photos.record_use(st, ref, exhibit=exhibit, project=project)
     if action not in FOLDER_ACTIONS:
-        raise ValueError(f"action: get | use | dims | {' | '.join(FOLDER_ACTIONS)}")
+        raise i18n.UserError("mod_media.photo_action", actions=' | '.join(FOLDER_ACTIONS))
     from fundus import media_share as ms
 
     def fid(x, what="folder"):
         if x in (None, ""):
-            raise ValueError(f"{action} needs {what}")
+            raise i18n.UserError("mod_media.needs", action=action, what=what)
         return photos.group_id(st, x, "album")
 
     def pids():
         refs = list(ids or []) or ([ref] if ref else [])
         if not refs:
-            raise ValueError(f"{action} needs ids (photo/video refs or ids)")
+            raise i18n.UserError("mod_media.needs_ids", action=action)
         return [photos._row(st, r)["id"] for r in refs]
     if action == "folders":
         return {"folders": photos.folder_tree(st),
@@ -109,7 +110,7 @@ def photo_one(st: Store, ref: str = "", action: str = "get", exhibit: str | None
         if sid is None:
             rows = ms.shares(st, folder or None)["shares"]
             if not rows:
-                raise LookupError("no active share for this folder")
+                raise i18n.UserLookupError("mod_media.no_active_share")
             return {"sending": [_media_sync_async(r["id"]) for r in rows]}
         return {"sending": _media_sync_async(sid)}
     if action == "share_stop":
@@ -121,7 +122,7 @@ def _media_sync_async(sid: int) -> str:
     from fundus import cloud
     from fundus.modules import cloud as _m_cloud
     if not cloud.connected(_m_cloud._cloud_dir()):
-        return "nicht gesendet: dieser Fundus ist nicht mit Fundus Cloud verbunden (Verwaltung) – die Freigabe wartet"
+        return i18n.tr("mod_media.not_sent")
 
     def run():
         from fundus import media_share as ms
@@ -130,7 +131,7 @@ def _media_sync_async(sid: int) -> str:
         except Exception:      # noqa: BLE001 – the error stays on the share (last_error)
             srv.log.warning("background media share sync failed", exc_info=True)
     threading.Thread(target=run, name=f"media-share-{sid}", daemon=True).start()
-    return "wird im Hintergrund gesendet (Stand: action='shares')"
+    return i18n.tr("mod_media.sending")
 
 
 def fundus_photo(ref: str = "", action: str = "get", exhibit: str | None = None, project: str | None = None,
@@ -229,7 +230,7 @@ def _photo_query(st: Store, qp) -> dict:
     if qp.get("dims"):
         dims = json.loads(qp.get("dims"))
         if not isinstance(dims, dict):
-            raise ValueError("dims must be a JSON object")
+            raise i18n.UserError("mod_media.dims_object")
     return photos.search(st, qp.get("q") or "", dims=dims, purpose=qp.get("purpose") or "all", group=qp.get("group") or None,
                          status=qp.get("status") or None, orientation=qp.get("orientation") or None,
                          people=qp.get("people") or None, faces=qp.get("faces") or None, sort=qp.get("sort") or None,
@@ -260,9 +261,9 @@ async def photos_api(request):
         try:
             return srv._api_response(request, await anyio.to_thread.run_sync(run))
         except LookupError as e:
-            return srv._api_response(request, {"error": str(e.args[0]) if e.args else "not found"}, 404)
+            return srv._api_error(request, e, 404)
         except (ValueError, TypeError, sqlite3.Error) as e:
-            return srv._api_response(request, {"error": str(e)}, 400)
+            return srv._api_error(request, e, 400)
     body, err = await srv._json_body(request)
     if err:
         return err
@@ -282,13 +283,13 @@ async def photos_api(request):
         elif act in ("remove", "restore"):
             photos.remove(st, [pid], restore=act == "restore")
         elif act:
-            raise ValueError("action: confirm | reannotate | remove | restore")
+            raise i18n.UserError("mod_media.one_action")
         return photos.get(st, pid)
 
     def bulk(st):
         ids = [int(i) for i in body.get("ids") or []]
         if not ids:
-            raise ValueError("no ids")
+            raise i18n.UserError("mod_media.no_ids")
         act = body.get("action")
         if act == "tag":
             t = body.get("tags") or {}
@@ -312,7 +313,7 @@ async def photos_api(request):
                 return photos.move_to_group(st, int(body.get("from")), gid, ids)
             fn = photos.add_to_group if act == "group_add" else photos.remove_from_group
             return {**fn(st, gid, ids), "group": gid}
-        raise ValueError("action: tag | confirm | reannotate | remove | restore | update | group_add | group_remove | group_move")
+        raise i18n.UserError("mod_media.bulk_action")
 
     if request.url.path.endswith("/bulk"):
         return srv._api_call(request, bulk)
@@ -369,7 +370,7 @@ async def media_shares_api(request):
         return srv._api_call(request, lambda st: {"sending": _media_sync_async(int(body.get("share")))})
     if a == "stop":
         return srv._api_call(request, lambda st: ms.stop(st, int(body.get("share")), actor="portal"))
-    return srv._api_response(request, {"error": "action: check | create | sync | stop"}, 400)
+    return srv._api_fail(request, "mod_media.share_action", 400)
 
 
 async def photo_upload(request):
@@ -380,12 +381,12 @@ async def photo_upload(request):
     import shutil
     from fundus import photos
     if not srv._same_origin(request):
-        return srv._api_response(request, {"error": "cross-origin write refused"}, 403)
+        return srv._api_fail(request, "mod_media.cross_origin", 403)
     try:
         from fundus.videos import MAX_VIDEO_BYTES
         form = await request.form(max_files=2000, max_fields=50, max_part_size=max(photos.MAX_FILE_BYTES, MAX_VIDEO_BYTES))
     except Exception as e:
-        return srv._api_response(request, {"error": f"upload failed: {e}"}, 400)
+        return srv._api_fail(request, "mod_media.upload_failed", 400, error=e)
     with srv._lock:
         base = photos.files_dir(srv._store()) / "incoming" / f"upload-{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}"
     base.mkdir(parents=True, exist_ok=True)
@@ -402,7 +403,7 @@ async def photo_upload(request):
             await anyio.to_thread.run_sync(shutil.copyfileobj, f.file, out)
         n += 1
     if not n:
-        return srv._api_response(request, {"error": "no files"}, 400)
+        return srv._api_fail(request, "mod_media.no_files", 400)
     meta = {k: (form.get(k) or None) for k in ("survey", "project", "period", "place", "note", "album")}
 
     def run():                                  # own connection, no server lock (see _run_own)
@@ -415,7 +416,7 @@ async def photo_upload(request):
     try:
         res = await anyio.to_thread.run_sync(run)
     except (ValueError, LookupError, sqlite3.Error) as e:
-        return srv._api_response(request, {"error": str(e)}, 400)
+        return srv._api_error(request, e, 400)
     srv._photo_wake.set()
     return srv._api_response(request, res)
 

@@ -30,8 +30,17 @@ from collections import Counter, defaultdict
 from datetime import datetime
 from pathlib import Path
 
-from fundus import research as R
+from fundus import i18n, research as R
 from fundus.store import Store
+
+
+class UserFileNotFoundError(i18n.CodedError, FileNotFoundError):
+    """FileNotFoundError with a message code (fundus.i18n): text in the request's language, else as written."""
+
+    def __init__(self, code: str, **vars):
+        self._init_coded(code, vars)
+        FileNotFoundError.__init__(self, self.text())
+
 
 ACTOR = "research-import"
 DEFAULT_PROJECT = "innovation-data"
@@ -509,7 +518,7 @@ def _result_dirs(series_dir: Path) -> list[Path]:
 def run(store: Store, root: str | Path, dry_run: bool = False, actor: str = ACTOR) -> dict:
     root = Path(root).expanduser().resolve()
     if not root.is_dir():
-        raise FileNotFoundError(f"not a folder: {root}")
+        raise UserFileNotFoundError("research_import.not_a_folder", root=root)
     rep = Report()
     old_actor, store.actor = store.actor, actor
     store._research_batch = True

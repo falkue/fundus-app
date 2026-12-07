@@ -6,14 +6,16 @@
  * results and interpretations, and the dataset filter asks the server.
  * Data: GET /api/research/hypotheses?limit=2000, /api/research/findings?limit=2000, /api/research/series.
  */
+// i18n: done
 import { el } from '../lib/dom.js';
 import * as fmt from '../lib/fmt.js';
+import { t } from '../lib/i18n.js';
 import { arr, kids, hp, api, put, listItems, VERDICTS, VERDICT, STATUS, KIND, interpWord, resultPill, itemHref, isFinding, seriesLabel, day, hay } from './forschung-lib.js';
 import { rememberList } from './forschung-finding.js';
 
 const PAGE = 100;
-const NOTES = [['data_newer_than_result', 'Neuere Daten verfügbar'], ['prereg_incomplete', 'Plan unvollständig'], ['prereg_missing', 'Ohne Plan abgelegt'],
-  ['sample_only', 'Bisher nur ein Probelauf']];
+const NOTES = [['data_newer_than_result', t('forschung.flag.data_newer')], ['prereg_incomplete', t('forschung.flag.prereg_incomplete')], ['prereg_missing', t('forschung.flag.prereg_missing_short')],
+  ['sample_only', t('forschung.flag.sample_only')]];
 const codeKey = (c) => String(c ?? '').replace(/\d+/g, (d) => d.padStart(5, '0'));
 const KEYS = ['q', 'art', 'series', 'result', 'ip', 'status', 'theory', 'dataset', 'flag'];
 
@@ -26,34 +28,34 @@ export function render(root, ctx, alive) {
   let items = null, seriesList = [], server = null, serverQ = '', dsIds = null, dsRef = '', theories = null;
 
   const summary = el('p.fo-summary', { 'aria-live': 'polite' });
-  const q = el('input.input.fo-q', { type: 'search', value: st.q, placeholder: 'Suchen nach Titel, Code oder Text', 'aria-label': 'Hypothesen und Findings durchsuchen' });
+  const q = el('input.input.fo-q', { type: 'search', value: st.q, placeholder: t('forschung.list.search_placeholder'), 'aria-label': t('forschung.list.search_aria') });
   const select = (key, label, opts) => {
     const s = el('select.input.fo-select', { 'aria-label': label }, opts.map(([v, l]) => el('option', { value: v }, l)));
     s.value = st[key];
     s.addEventListener('change', () => { st[key] = s.value; st.limit = PAGE; if (key === 'dataset') loadDataset(); draw(); });
     return s;
   };
-  const art = select('art', 'Art', [['', 'Hypothesen und Findings'], ['h', 'Nur Hypothesen'], ['f', 'Nur Findings']]);
-  const seriesSel = select('series', 'Serie', [['', 'Alle Serien']]);
-  const result = select('result', 'Ergebnis', [['', 'Jedes Ergebnis'], ...VERDICTS.map((v) => [v, VERDICT[v]]), ['none', 'noch kein Ergebnis']]);
-  const status = select('status', 'Status', [['', 'Jeder Status'], ...Object.entries(STATUS).map(([v, l]) => [v, `Status: ${l}`])]);
-  const flag = select('flag', 'Hinweise', [['', 'Alle Hinweise'], ...NOTES]);
-  const ipSel = select('ip', 'Interpretation', [['', 'Interpretation: alle'], ['missing', 'ohne Interpretation'], ['complete', 'mit Interpretation']]);
-  const theory = select('theory', 'Theorie', [['', 'Jede Theorie']]);
-  const dataset = el('input.input.fo-select', { type: 'text', value: st.dataset, placeholder: 'Datensatz, z. B. dataset:47', 'aria-label': 'Datensatz' });
+  const art = select('art', t('forschung.label.kind'), [['', t('forschung.list.hyps_and_findings')], ['h', t('forschung.list.only_hyps')], ['f', t('forschung.list.only_findings')]]);
+  const seriesSel = select('series', t('forschung.label.series'), [['', t('forschung.list.all_series')]]);
+  const result = select('result', t('forschung.label.result'), [['', t('forschung.list.any_result')], ...VERDICTS.map((v) => [v, VERDICT[v]]), ['none', t('forschung.result.none')]]);
+  const status = select('status', t('forschung.label.status'), [['', t('forschung.list.any_status')], ...Object.entries(STATUS).map(([v, l]) => [v, t('forschung.list.status_option', { status: l })])]);
+  const flag = select('flag', t('forschung.list.notes'), [['', t('forschung.list.all_notes')], ...NOTES]);
+  const ipSel = select('ip', t('forschung.label.interpretation'), [['', t('forschung.list.ip_all')], ['missing', t('forschung.list.ip_missing')], ['complete', t('forschung.list.ip_complete')]]);
+  const theory = select('theory', t('forschung.label.theory'), [['', t('forschung.list.any_theory')]]);
+  const dataset = el('input.input.fo-select', { type: 'text', value: st.dataset, placeholder: t('forschung.list.dataset_placeholder'), 'aria-label': t('forschung.label.dataset') });
   dataset.addEventListener('change', () => { st.dataset = dataset.value.trim(); st.limit = PAGE; loadDataset(); });
   const more = el('details.fo-morefilters', { open: !!(st.status || st.theory || st.dataset || st.flag || st.ip) },
-    el('summary', 'Weitere Filter'), el('div.fo-filters', status, theory, flag, ipSel, dataset));
+    el('summary', t('forschung.list.more_filters')), el('div.fo-filters', status, theory, flag, ipSel, dataset));
   more.addEventListener('toggle', () => { if (more.open) loadTheories(); });
   const results = el('div.fo-results');
-  const foot = el('p.fo-foot', el('a', { href: '#forschung?view=uebersicht' }, 'Übersicht nach Theorie und Serie'));
-  root.append(el('h1.fo-title', 'Forschung'), summary, el('div.fo-toolbar', q, art, seriesSel, result), more, results, foot);
+  const foot = el('p.fo-foot', el('a', { href: '#forschung?view=uebersicht' }, t('forschung.overview.title')));
+  root.append(el('h1.fo-title', t('forschung.list.title')), summary, el('div.fo-toolbar', q, art, seriesSel, result), more, results, foot);
 
   let tmr, stmr;
   q.addEventListener('input', () => { clearTimeout(tmr); tmr = setTimeout(() => { st.q = q.value.trim(); st.limit = PAGE; draw(); serverSearch(); }, 160); });
 
   async function load() {
-    put(results, el('p.fo-muted', 'Lade …'));
+    put(results, el('p.fo-muted', t('forschung.common.loading')));
     try {
       const [h, f, s] = await Promise.all([api('/hypotheses?limit=2000'), api('/findings?limit=2000'), api('/series').catch(() => ({}))]);
       if (!alive()) return;
@@ -70,15 +72,15 @@ export function render(root, ctx, alive) {
       }
       items.sort((a, b) => b._ord[0] - a._ord[0] || a._ord[1] - b._ord[1] || a._ord[2].localeCompare(b._ord[2]));
       const used = new Set(items.map((x) => x._s));
-      put(seriesSel, el('option', { value: '' }, 'Alle Serien'),
+      put(seriesSel, el('option', { value: '' }, t('forschung.list.all_series')),
         seriesList.filter((x) => used.has(x.slug)).map((x) => el('option', { value: x.slug }, /^serie-\d/.test(x.slug) ? `${seriesLabel(x.slug)} – ${shorten(x.title, 60)}` : shorten(x.title ?? x.slug, 70))),
-        used.has('') ? el('option', { value: 'none' }, 'ohne Serie') : null);
+        used.has('') ? el('option', { value: 'none' }, t('forschung.series.none')) : null);
       seriesSel.value = st.series;
       if (more.open) loadTheories();
       if (st.dataset) await loadDataset();
       draw();
       if (st.q) serverSearch();
-    } catch (e) { put(results, el('p', `Liste nicht ladbar: ${e.message}`)); }
+    } catch (e) { put(results, el('p', t('forschung.list.not_loadable', { msg: e.message }))); }
   }
 
   async function loadTheories() {
@@ -88,7 +90,7 @@ export function render(root, ctx, alive) {
       const b = await api('');
       theories = arr(b.evidence_map).map((r) => ({ key: `${r.series ?? ''}|${r.theory}`, label: `${r.series ? `${seriesLabel(r.series)}: ` : ''}${shorten(r.name ?? r.theory, 70)}` }));
       if (!alive()) return;
-      put(theory, el('option', { value: '' }, 'Jede Theorie'), theories.map((t) => el('option', { value: t.key }, t.label)));
+      put(theory, el('option', { value: '' }, t('forschung.list.any_theory')), theories.map((th) => el('option', { value: th.key }, th.label)));
       theory.value = st.theory;
     } catch { /* no theory filter */ }
   }
@@ -102,7 +104,7 @@ export function render(root, ctx, alive) {
       dsIds = new Set([...listItems(h, 'hypotheses').map((x) => `h${x.id}`), ...listItems(f, 'findings').map((x) => `f${x.id}`)]);
       dsRef = ref;
       draw();
-    } catch (e) { ctx.toast(`Datensatz-Filter: ${e.message}`, 5000); }
+    } catch (e) { ctx.toast(t('forschung.list.dataset_filter_error', { msg: e.message }), 5000); }
   }
 
   function serverSearch() {
@@ -123,13 +125,13 @@ export function render(root, ctx, alive) {
   const key = (x) => `${isFinding(x) ? 'f' : 'h'}${x.id}`;
   function passes(x) {
     const tokens = st.q.toLowerCase().split(/\s+/).filter(Boolean);
-    if (tokens.length && !(server && serverQ === st.q && server.has(key(x))) && !tokens.every((t) => x._hay.includes(t))) return false;
+    if (tokens.length && !(server && serverQ === st.q && server.has(key(x))) && !tokens.every((tok) => x._hay.includes(tok))) return false;
     if (st.art === 'h' && isFinding(x)) return false;
     if (st.art === 'f' && !isFinding(x)) return false;
     if (st.series && (st.series === 'none' ? x._s : x._s !== st.series)) return false;
     if (st.result && (isFinding(x) || (st.result === 'none' ? !!x.verdict : x.verdict !== st.result))) return false;
-    if (st.ip === 'missing' && (x._ip === null || x._ip === 'vorhanden')) return false;
-    if (st.ip === 'complete' && x._ip !== 'vorhanden') return false;
+    if (st.ip === 'missing' && (x._ip === null || x._ip === interpWord('complete'))) return false;
+    if (st.ip === 'complete' && x._ip !== interpWord('complete')) return false;
     if (st.status && (isFinding(x) || x.status !== st.status)) return false;
     if (st.flag && !arr(x.flags).includes(st.flag)) return false;
     if (st.theory) {
@@ -151,11 +153,14 @@ export function render(root, ctx, alive) {
   function drawSummary() {
     const hs = items.filter((x) => !isFinding(x));
     const fs = items.length - hs.length;
-    const missing = items.filter((x) => x._ip && x._ip !== 'vorhanden').length;
+    const missing = items.filter((x) => x._ip && x._ip !== interpWord('complete')).length;
     const link = st.ip === 'missing'
-      ? el('a', { href: '#', on: { click: (e) => { e.preventDefault(); st.ip = ''; ipSel.value = ''; draw(); } } }, 'alle zeigen')
-      : el('a', { href: '#', on: { click: (e) => { e.preventDefault(); st.ip = 'missing'; ipSel.value = 'missing'; draw(); } } }, `${fmt.int(missing)} ohne Interpretation`);
-    put(summary, `${fmt.int(hs.length)} Hypothesen · ${fmt.int(hs.filter((x) => x.verdict).length)} mit Ergebnis · ${fmt.int(fs)} Findings`, el('span.fo-summary__sep', ' · '), link);
+      ? el('a', { href: '#', on: { click: (e) => { e.preventDefault(); st.ip = ''; ipSel.value = ''; draw(); } } }, t('forschung.list.show_all'))
+      : el('a', { href: '#', on: { click: (e) => { e.preventDefault(); st.ip = 'missing'; ipSel.value = 'missing'; draw(); } } }, t('forschung.list.without_interp', { n: fmt.int(missing) }));
+    const withResult = hs.filter((x) => x.verdict).length;
+    put(summary, t('forschung.list.summary', { hyps: t('forschung.list.summary_hyps', { n: fmt.int(hs.length), count: hs.length }),
+      results: t('forschung.list.summary_results', { n: fmt.int(withResult) }), findings: t('forschung.list.summary_findings', { n: fmt.int(fs), count: fs }) }),
+    el('span.fo-summary__sep', ' · '), link);
   }
 
   function draw() {
@@ -165,15 +170,15 @@ export function render(root, ctx, alive) {
     const shown = items.filter(passes);
     const list = shown.slice(0, st.limit);
     const active = KEYS.some((k) => st[k]);
-    const reset = active ? el('button.btn.btn--ghost.btn--small', { type: 'button', on: { click: resetAll } }, 'Filter zurücksetzen') : null;
-    if (!shown.length) { put(results, el('div.fo-empty', el('p', 'Nichts gefunden.'), reset)); return; }
+    const reset = active ? el('button.btn.btn--ghost.btn--small', { type: 'button', on: { click: resetAll } }, t('forschung.list.reset')) : null;
+    if (!shown.length) { put(results, el('div.fo-empty', el('p', t('forschung.list.nothing_found')), reset)); return; }
     put(results,
-      active ? el('p.fo-count', `${fmt.int(shown.length)} von ${fmt.int(items.length)}`, ' ', reset) : null,
-      el('div.fo-table', { role: 'table', 'aria-label': 'Hypothesen und Findings' },
-        el('div.fo-row.fo-row--head', { role: 'row' }, ['Code', 'Titel', 'Art', 'Ergebnis', 'Interpretation', 'Datum'].map((t) => el('span', { role: 'columnheader' }, t))),
+      active ? el('p.fo-count', t('forschung.list.count', { shown: fmt.int(shown.length), total: fmt.int(items.length) }), ' ', reset) : null,
+      el('div.fo-table', { role: 'table', 'aria-label': t('forschung.list.hyps_and_findings') },
+        el('div.fo-row.fo-row--head', { role: 'row' }, [t('forschung.list.col_code'), t('forschung.label.title'), t('forschung.label.kind'), t('forschung.label.result'), t('forschung.label.interpretation'), t('forschung.list.col_date')].map((h) => el('span', { role: 'columnheader' }, h))),
         list.map(row)),
       shown.length > list.length ? el('div.fo-more', el('button.btn', { type: 'button', on: { click: () => { st.limit += PAGE; draw(); } } },
-        `Weitere ${fmt.int(Math.min(PAGE, shown.length - list.length))} anzeigen`), el('span.fo-muted', `(noch ${fmt.int(shown.length - list.length)})`)) : null);
+        t('forschung.list.show_more', { n: fmt.int(Math.min(PAGE, shown.length - list.length)) })), el('span.fo-muted', t('forschung.list.remaining', { n: fmt.int(shown.length - list.length) }))) : null);
   }
 
   function resetAll() {
@@ -188,10 +193,10 @@ export function render(root, ctx, alive) {
     const date = f ? x.updated_at : (x.preregistered_at ?? x.updated_at);
     return el('a.fo-row', { href: itemHref(x), role: 'row' },
       el('span.fo-row__code', { role: 'cell' }, x.code ?? '–'),
-      el('span.fo-row__title', { role: 'cell' }, el('span.fo-row__t', x.title || x.statement || x.code), el('span.fo-row__sub', kids(x._s ? sName(x._s) : 'ohne Serie', KIND[x.kind]).join(' · '))),
-      el('span.fo-row__type', { role: 'cell' }, f ? 'Finding' : 'Hypothese'),
+      el('span.fo-row__title', { role: 'cell' }, el('span.fo-row__t', x.title || x.statement || x.code), el('span.fo-row__sub', kids(x._s ? sName(x._s) : t('forschung.series.none'), KIND[x.kind]).join(' · '))),
+      el('span.fo-row__type', { role: 'cell' }, f ? t('forschung.type.finding') : t('forschung.type.hypothesis')),
       el('span.fo-row__res', { role: 'cell' }, f ? el('span.fo-muted.fo-dash', '–') : resultPill(x.verdict)),
-      el('span.fo-row__ip', { role: 'cell', class: `fo-row__ip${x._ip === 'fehlt' ? ' is-missing' : ''}` }, x._ip ? [el('span.fo-mlabel', 'Interpretation '), x._ip] : el('span.fo-muted', '–')),
+      el('span.fo-row__ip', { role: 'cell', class: `fo-row__ip${x._ip === interpWord('missing') ? ' is-missing' : ''}` }, x._ip ? [el('span.fo-mlabel', t('forschung.list.ip_label')), x._ip] : el('span.fo-muted', '–')),
       el('span.fo-row__date', { role: 'cell' }, date ? day(date) : '–'));
   }
 

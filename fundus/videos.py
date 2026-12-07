@@ -15,6 +15,8 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from fundus.i18n import UserError, UserRuntimeError
+
 VIDEO_EXT = {"mp4", "mov", "m4v", "avi", "mkv", "webm", "mts", "m2ts", "3gp", "mpg", "mpeg", "wmv"}
 MAX_VIDEO_BYTES = 8 * 1024 ** 3
 MAX_EDGE = 1920
@@ -41,11 +43,11 @@ def probe(path: Path) -> dict:
     r = subprocess.run(["ffprobe", "-v", "error", "-print_format", "json", "-show_format", "-show_streams", str(path)],
                        capture_output=True, text=True, timeout=120)
     if r.returncode != 0:
-        raise ValueError(f"not a readable video ({(r.stderr.strip().splitlines() or ['ffprobe failed'])[-1][:120]})")
+        raise UserError("videos.unreadable", detail=(r.stderr.strip().splitlines() or ['ffprobe failed'])[-1][:120])
     d = json.loads(r.stdout)
     vs = [s for s in d.get("streams", []) if s.get("codec_type") == "video" and not (s.get("disposition") or {}).get("attached_pic")]
     if not vs:
-        raise ValueError("no video stream")
+        raise UserError("videos.no_stream")
     v = vs[0]
     w, h = int(v.get("width") or 0), int(v.get("height") or 0)
     rot = 0
@@ -73,7 +75,7 @@ def probe(path: Path) -> dict:
 def _run(cmd: list[str]) -> None:
     r = subprocess.run(cmd, capture_output=True, text=True, timeout=TIMEOUT)
     if r.returncode != 0:
-        raise RuntimeError(f"ffmpeg failed: {(r.stderr.strip().splitlines() or ['?'])[-1][:200]}")
+        raise UserRuntimeError("videos.ffmpeg_failed", detail=(r.stderr.strip().splitlines() or ['?'])[-1][:200])
 
 
 def _tmp(dst: Path) -> Path:
@@ -131,7 +133,7 @@ def frame(src: Path, t: float):
     r = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{max(t, 0):.3f}", "-i", str(src), "-frames:v", "1",
                         "-f", "image2pipe", "-vcodec", "png", "-"], capture_output=True, timeout=300)
     if r.returncode != 0 or not r.stdout:
-        raise RuntimeError(f"no frame at {t:.1f}s")
+        raise UserRuntimeError("videos.no_frame_at", t=f"{t:.1f}")
     return Image.open(io.BytesIO(r.stdout)).convert("RGB")
 
 
@@ -149,7 +151,7 @@ def contact_sheet(src: Path, duration: float, edge: int = 1024):
         except RuntimeError:
             pass
     if not frames:
-        raise RuntimeError("no frames")
+        raise UserRuntimeError("videos.no_frames")
     while len(frames) < 4:
         frames.append(frames[-1])
     w, h = frames[0].size

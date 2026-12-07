@@ -31,13 +31,32 @@ from datetime import datetime
 from pathlib import Path
 
 import fundus.log
+from fundus import i18n
+from fundus.i18n import UserError, UserPermissionError, tr
 from fundus.store import Store
+
+
+class UserRuntimeError(i18n.CodedError, RuntimeError):
+    """RuntimeError with a message code (fundus.i18n): text in the request's language, else as written."""
+
+    def __init__(self, code: str, **vars):
+        self._init_coded(code, vars)
+        RuntimeError.__init__(self, self.text())
+
+
+class UserFileNotFoundError(i18n.CodedError, FileNotFoundError):
+    """FileNotFoundError with a message code (fundus.i18n): text in the request's language, else as written."""
+
+    def __init__(self, code: str, **vars):
+        self._init_coded(code, vars)
+        FileNotFoundError.__init__(self, self.text())
+
 
 log = fundus.log.get(__name__)
 
 ORIGINS = ("downloaded", "derived", "own")
-ORIGIN_LABELS = {"downloaded": "heruntergeladen (öffentliche Quelle, wiederbeschaffbar)", "derived": "abgeleitet (eigene Auswertung)",
-                 "own": "eigene Daten (Erhebung, Interviews, Kunde)"}
+ORIGIN_LABELS = {"downloaded": i18n.lazy("dataset_storage.origin_label.downloaded"),
+                 "derived": i18n.lazy("dataset_storage.origin_label.derived"), "own": i18n.lazy("dataset_storage.origin_label.own")}
 SAMPLE_MAX = 1000
 LAST_USE_TOOLS = ("preview", "query", "hypothesis", "path")      # real uses for the candidates report ('show' ignored)
 DERIVED_PARTS = ("_analysen", "derived", "_derived", "analysen", "ergebnisse", "results")
@@ -46,8 +65,7 @@ RECIPE_KEYS = ("download_urls", "command", "note")              # editable part 
 DOWNLOAD_UA = "Fundus-dataset-fetch/1.0 (research archive)"
 REHYDRATE_TIMEOUT = int(os.environ.get("FUNDUS_REHYDRATE_TIMEOUT", str(6 * 3600)))
 FILE_URL = re.compile(r"\.(csv|tsv|txt|dat|xlsx|xlsm|json|jsonl|ndjson|parquet|gz|zip|pdf|xml)(\?.*)?$", re.I)
-NOTICE = ("AUSGELAGERT: die Rohdaten dieses Datensatzes sind ausgelagert – Metadaten und Stichprobe vorhanden, "
-          "Daten auf Anfrage: fundus_dataset(ref, action='rehydrate')")
+NOTICE = i18n.lazy("dataset_storage.evicted_notice")      # the full notices with it: datasets.notice.* (fundus/locales)
 
 
 def _now() -> str:
@@ -93,29 +111,29 @@ def infer_origin(store: Store, d) -> tuple[str, str]:
     from fundus import dataset_catalog as cat
     did = d["id"]
     if store.db.execute("SELECT 1 FROM dataset_input WHERE dataset_id = ? LIMIT 1", (did,)).fetchone():
-        return "derived", "aus anderen Datensätzen aufgebaut (Stammbaum)"
+        return "derived", tr("dataset_storage.reason.lineage")
     paths = _paths(store, did)
     hit = next((p for p in paths if _derived_path(p)), None)
     if hit:
-        return "derived", f"liegt in einem Auswertungsordner ({hit})"
+        return "derived", tr("dataset_storage.reason.analysis_folder", path=hit)
     url = (d["url"] or "").strip()
     public_url = url.lower().startswith(("http://", "https://"))
     if d["publisher"] and cat.publisher_group(store, d["publisher"]) == cat.OWN_GROUP:
-        return "own", "Herausgeber ist der Eigentümer dieser Installation (eigene Daten oder Auswertung)"
+        return "own", tr("dataset_storage.reason.own_publisher")
     if d["visibility"] == "internal" and not public_url:
-        return "own", "intern und ohne öffentliche Quell-URL"
+        return "own", tr("dataset_storage.reason.internal_no_url")
     if (d["script"] or "").strip() and not public_url and not d["publisher"]:
-        return "derived", "mit einem Skript erzeugt, ohne öffentliche Quelle"
+        return "derived", tr("dataset_storage.reason.script")
     if public_url or d["publisher"]:
-        return "downloaded", "öffentliche Quelle (URL/Herausgeber)"
-    return "own", "keine Quelle angegeben (im Zweifel eigen)"
+        return "downloaded", tr("dataset_storage.reason.public_source")
+    return "own", tr("dataset_storage.reason.no_source")
 
 
 def origin_of(store: Store, d) -> dict:
     """{origin, source: 'set' | 'inferred', reason}."""
     o = d["origin"] if "origin" in d.keys() else None
     if o in ORIGINS:
-        return {"origin": o, "source": "set", "reason": "von Hand gesetzt"}
+        return {"origin": o, "source": "set", "reason": tr("dataset_storage.reason.set_by_hand")}
     o, why = infer_origin(store, d)
     return {"origin": o, "source": "inferred", "reason": why}
 
@@ -124,7 +142,7 @@ def check_origin(v) -> str | None:
     if v in (None, "", "inferred", "auto"):
         return None
     if v not in ORIGINS:
-        raise ValueError(f"origin: {' | '.join(ORIGINS)} (or empty = inferred)")
+        raise UserError("dataset_storage.origin", origins=' | '.join(ORIGINS))
     return v
 
 
@@ -168,15 +186,15 @@ def update_recipe(store: Store, d, value) -> str | None:
         try:
             value = json.loads(value)
         except ValueError:
-            raise ValueError('recipe: {"download_urls": [...], "command": "…", "note": "…"}') from None
+            raise UserError("dataset_storage.recipe_format") from None
     if not isinstance(value, dict) or set(value) - set(RECIPE_KEYS):
-        raise ValueError(f"recipe: an object with {', '.join(RECIPE_KEYS)}")
+        raise UserError("dataset_storage.recipe_keys", keys=', '.join(RECIPE_KEYS))
     new = dict(cur)
     for k, v in value.items():
         if k == "download_urls":
             v = [str(u).strip() for u in (v if isinstance(v, list) else [v]) if str(u or "").strip()]
             if any(not u.lower().startswith(("http://", "https://")) for u in v):
-                raise ValueError("recipe.download_urls: http(s) URLs")
+                raise UserError("dataset_storage.recipe_urls")
         elif v is not None:
             v = str(v).strip() or None
         if v in (None, []):
@@ -205,7 +223,7 @@ def _write_sample(store: Store, f, work: Path) -> dict:
     ds = _ds()
     src = ds.file_path(store, f["parquet_sha"], "parquet")
     if not src.is_file():
-        raise FileNotFoundError(f"Parquet copy of {f['name']} missing – cannot write a sample")
+        raise UserFileNotFoundError("dataset_storage.parquet_missing", name=f['name'])
     con = ds._duck(store)
     tmp = work / f"s{f['id']}.parquet"
     try:
@@ -219,14 +237,15 @@ def _write_sample(store: Store, f, work: Path) -> dict:
     finally:
         con.close()
     if cols_s != cols_src or n_s != min(n_all, SAMPLE_MAX):
-        raise ValueError(f"sample of {f['name']} failed verification ({n_s} rows, columns {'ok' if cols_s == cols_src else 'differ'})")
+        raise UserError("dataset_storage.sample_failed" if cols_s == cols_src else "dataset_storage.sample_failed_columns",
+                        name=f['name'], rows=n_s)
     sha = ds._sha_file(tmp)
     dst = sample_path(store, sha)
     dst.parent.mkdir(parents=True, exist_ok=True)
     if not dst.exists():
         shutil.copyfile(tmp, dst)
     if ds._sha_file(dst) != sha:                              # verify the stored copy before anything is deleted
-        raise ValueError(f"stored sample of {f['name']} does not match its checksum")
+        raise UserError("dataset_storage.sample_checksum", name=f['name'])
     return {"file_id": f["id"], "sha": sha, "rows": n_s, "bytes": dst.stat().st_size}
 
 
@@ -243,24 +262,24 @@ def evict_check(store: Store, d, all_versions: bool = False, delete_source: bool
     why = []
     o = origin_of(store, d)
     if o["origin"] != "downloaded":
-        why.append(f"Herkunft '{o['origin']}' ({o['reason']}) – nur heruntergeladene Rohdaten werden ausgelagert")
+        why.append(tr("dataset_storage.why.origin", origin=o["origin"], reason=o["reason"]))
     r = recipe_of(store, d)
     if not has_recipe(r):
-        why.append("kein Rezept: weder Download-/Quell-URL noch Skript/Befehl hinterlegt")
+        why.append(tr("dataset_storage.why.no_recipe"))
     if d["removed_at"]:
-        why.append("gelöscht")
+        why.append(tr("dataset_storage.why.deleted"))
     if d["evicted_at"]:
-        why.append("bereits ausgelagert")
+        why.append(tr("dataset_storage.why.already_evicted"))
     holding = d["holding"] or "stored"
     if holding == "reference" and not delete_source:
-        why.append("Referenz: Fundus speichert nichts – Auslagern nur mit delete_source (löscht den Ordner)")
+        why.append(tr("dataset_storage.why.reference"))
     if holding == "stored":
         versions = {r_[0] for r_ in store.db.execute("SELECT DISTINCT version FROM dataset_file WHERE dataset_id = ? AND evicted_at IS NULL",
                                                      (d["id"],))}
         if not versions:
-            why.append("keine gespeicherten Dateien")
+            why.append(tr("dataset_storage.why.no_files"))
         elif not all_versions and (versions - {d["current_version"]} or d["table_scope"] == "merged"):
-            why.append("ältere Versionen haben eigene Dateien (oder Tabellen über alle Versionen) – nur mit all_versions")
+            why.append(tr("dataset_storage.why.older_versions"))
     return why
 
 
@@ -314,7 +333,7 @@ def evict(store: Store, ref, delete_source: bool = False, all_versions: bool = F
             **({"source_files": len(srcs), "source_bytes": sum(s["bytes"] for s in srcs)} if srcs else {}),
             **({"reference_path": loc and loc.get("path"), "reference_bytes": loc and loc.get("bytes")} if loc else {})}
     if why:
-        raise PermissionError("Auslagern abgelehnt für dataset:%d: %s" % (d["id"], "; ".join(why)))
+        raise UserPermissionError("dataset_storage.evict_refused", id=d["id"], reasons="; ".join(why))
     if dry_run:
         return {"dry_run": True, **plan}
     # 1. samples – written and verified before anything is deleted
@@ -400,7 +419,7 @@ def _download(url: str, dst_dir: Path) -> Path:
         if not url.lower().split("?", 1)[0].endswith((".html", ".htm")) and (
                 "text/html" in ctype or head.lstrip()[:15].lower().startswith((b"<html", b"<!doctype html"))):
             # a WAF or error page served with status 200 (e.g. "Request Rejected") is no data file
-            raise RuntimeError(f"download rejected: {url} answered with an HTML page instead of the file")
+            raise UserRuntimeError("dataset_storage.download_html", url=url)
         with open(dst, "wb") as f:
             f.write(head)
             shutil.copyfileobj(r, f, 1 << 22)
@@ -469,19 +488,17 @@ def default_fetch(recipe: dict, staging: Path, log=print) -> list[Path]:
     env = {**os.environ, "FUNDUS_REHYDRATE_DIR": str(staging)}
     cmd = recipe_command(recipe)
     if cmd and not recipe.get("_approved"):
-        raise RuntimeError("Der Befehl des Rezepts ist nicht freigegeben. Im Terminal prüfen und freigeben: "
-                           "fundus datasets approve-recipe <REF>")
+        raise UserRuntimeError("dataset_storage.recipe_not_approved")
     if cmd:
         log(f"command: {cmd}")
         p = subprocess.run(["bash", "-lc", cmd], cwd=staging, env=env, timeout=REHYDRATE_TIMEOUT, capture_output=True, text=True)
         log((p.stdout or "")[-4000:])
         if p.returncode != 0:
-            raise RuntimeError(f"recipe command failed ({p.returncode}): {(p.stderr or '')[-800:]}")
+            raise UserRuntimeError("dataset_storage.recipe_command_failed", returncode=p.returncode, stderr=(p.stderr or '')[-800:])
     else:
         urls = list(recipe.get("download_urls") or []) or [u for u in recipe.get("source_urls") or [] if FILE_URL.search(u)]
         if not urls:
-            raise RuntimeError("no command, script or direct download URL in the recipe – add recipe.download_urls or recipe.command "
-                               "(fundus_dataset(ref, action='update', changes={'recipe': {...}}))")
+            raise UserRuntimeError("dataset_storage.recipe_empty")
         for u in urls:
             log(f"download: {u}")
             _download(u, staging)
@@ -525,7 +542,7 @@ def rehydrate(store: Store, ref, fetcher=None, actor: str = "cli", log=None) -> 
     d = ds._row(store, ref)
     if not d["evicted_at"] and not store.db.execute("SELECT 1 FROM dataset_file WHERE dataset_id = ? AND evicted_at IS NOT NULL "
                                                     "LIMIT 1", (d["id"],)).fetchone():
-        raise ValueError(f"dataset:{d['id']} ist nicht ausgelagert – nichts anzufordern")
+        raise UserError("dataset_storage.not_evicted", id=d['id'])
     rec = recipe_of(store, d)
     rec["_approved"] = command_approved(store, d["id"], rec)
     exp = (rec.get("expected") or {})
@@ -538,7 +555,7 @@ def rehydrate(store: Store, ref, fetcher=None, actor: str = "cli", log=None) -> 
         got = default_fetch(rec, staging, log) if fetcher is None else fetcher(rec, staging)
         got = [Path(p) for p in got if Path(p).is_file()]
         if not got and not exp.get("location"):
-            raise RuntimeError("the recipe produced no files")
+            raise UserRuntimeError("dataset_storage.recipe_no_files")
         if exp.get("location"):
             res = _rehydrate_reference(store, d, exp["location"], staging, got, actor)
         else:
@@ -587,7 +604,7 @@ def _rehydrate_stored(store: Store, d, expected: list, got: list[Path], actor: s
                     made = ds._to_parquet(store, ds.file_path(store, f["sha"], f["ext"]), f["ext"], sub, stem)
                     pick = next((pq for name, pq in made if name == (r["table_name"] or name)), made[0][1] if made else None)
                     if pick is None:
-                        raise RuntimeError(f"could not rebuild the Parquet copy of {r['name']}")
+                        raise UserRuntimeError("dataset_storage.parquet_rebuild_failed", name=r['name'])
                     psha = ds._sha_file(pick)
                     ds._store_file(store, pick, psha, "parquet")
                     if psha != r["parquet_sha"]:
@@ -617,7 +634,7 @@ def _rehydrate_stored(store: Store, d, expected: list, got: list[Path], actor: s
     use = [by_sha[f["sha"]] for f in want if f["sha"] in by_sha] + new_files
     use = [p for p in use if p.suffix.lower().lstrip(".") in ds.TABLE_EXT | ds.DOC_EXT and p.suffix.lower() != ".zip"]
     if not use:
-        raise RuntimeError("the recipe delivered no importable file and none matches the expected checksums")
+        raise UserRuntimeError("dataset_storage.recipe_nothing_importable")
     dev = {"missing": [{"name": f["name"], "sha": f["sha"], "bytes": f.get("bytes")} for f in missing],
            "new_files": [p.name for p in new_files][:50], "matched": len(want) - len(missing)}
     res = ds.add(store, use, dataset=d["id"], actor=actor,
@@ -630,8 +647,7 @@ def _rehydrate_stored(store: Store, d, expected: list, got: list[Path], actor: s
     store.actor = prev
     return {"dataset": d["id"], "ref": f"dataset:{d['id']}", "result": "new_version", "version": res["version"],
             "previous_version": d["current_version"], "deviation": dev,
-            "message": f"Abweichung: die wiederbeschafften Daten unterscheiden sich von Version {d['current_version']} – "
-                       f"als Version {res['version']} abgelegt (die ausgelagerte Version bleibt beschrieben, nicht überschrieben)."}
+            "message": tr("dataset_storage.rehydrate_new_version", previous=d["current_version"], version=res["version"])}
 
 
 def _rehydrate_reference(store: Store, d, loc: dict, staging: Path, got: list[Path], actor: str) -> dict:
@@ -642,7 +658,7 @@ def _rehydrate_reference(store: Store, d, loc: dict, staging: Path, got: list[Pa
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copytree(staging, target)
     if not target.exists():
-        raise RuntimeError(f"the recipe did not recreate {target}")
+        raise UserRuntimeError("dataset_storage.recipe_target_missing", target=target)
     from fundus import dataset_catalog as cat
     s = cat.scan(target)
     want = {m["name"]: m["bytes"] for m in loc.get("manifest") or []}
@@ -658,8 +674,7 @@ def _rehydrate_reference(store: Store, d, loc: dict, staging: Path, got: list[Pa
         store.db.execute("UPDATE dataset SET evicted_at = NULL, updated_at = ? WHERE id = ?", (now, d["id"]))
         store.log("dataset", d["id"], "rehydrate", {"result": "identical" if same else "changed", **({} if same else {"deviation": diff})})
     return {"dataset": d["id"], "ref": f"dataset:{d['id']}", "result": "identical" if same else "changed", "path": str(target),
-            **({} if same else {"deviation": diff, "message": "Abweichung: der wiederbeschaffte Ordner unterscheidet sich von der "
-                                                               "aufgezeichneten Dateiliste (Status 'verändert')."})}
+            **({} if same else {"deviation": diff, "message": tr("dataset_storage.rehydrate_folder_changed")})}
 
 
 def start_rehydrate(store: Store, ref) -> dict:
@@ -672,7 +687,7 @@ def start_rehydrate(store: Store, ref) -> dict:
     if st.get("state") == "running" and ((st.get("pid") and _alive(st["pid"])) or (not st.get("pid") and fresh)):
         return {"dataset": d["id"], "already_running": True, **st}
     if not d["evicted_at"]:
-        raise ValueError(f"dataset:{d['id']} ist nicht ausgelagert – nichts anzufordern")
+        raise UserError("dataset_storage.not_evicted", id=d['id'])
     logdir = ds.files_dir(store) / "rehydrate"
     logdir.mkdir(parents=True, exist_ok=True)
     logf = logdir / f"{d['id']}-{datetime.now():%Y%m%d-%H%M%S}.log"
@@ -682,7 +697,7 @@ def start_rehydrate(store: Store, ref) -> dict:
                              stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True,
                              cwd=str(Path(__file__).resolve().parent.parent))
     return {"dataset": d["id"], "ref": f"dataset:{d['id']}", "started": True, "pid": p.pid, "log": str(logf),
-            "note": "läuft im Hintergrund; Stand mit fundus_dataset(ref) unter `rehydrate`"}
+            "note": tr("dataset_storage.rehydrate_started")}
 
 
 def _alive(pid: int) -> bool:
@@ -802,7 +817,7 @@ def audit_paths(store: Store, root: Path | None = None, depth: int = 2, sizes: d
     derived → derived, _scripts → keep. Read-only (du)."""
     root = Path(root or data_root()).expanduser()
     if not root.is_dir():
-        raise FileNotFoundError(f"not found: {root}")
+        raise UserFileNotFoundError("dataset_storage.not_found_path", path=root)
     sizes = sizes if sizes is not None else _du(root, depth)
     q = store.db.execute
     regs: list[tuple[str, int, str, bool]] = []   # (path, dataset id, origin, stored in Fundus too)
@@ -868,7 +883,7 @@ def drop_sources(store: Store, did: int, version: int, origin: str | None) -> di
     from fundus import dataset_catalog as cat
     ds = _ds()
     if origin != "downloaded":
-        raise PermissionError("drop_source only for origin='downloaded' (re-obtainable raw data)")
+        raise UserPermissionError("dataset_storage.drop_source_downloaded")
     gone, kept = [], []
     for f in store.db.execute("SELECT * FROM dataset_file WHERE dataset_id = ? AND version = ?", (did, version)):
         sp = Path(f["source_path"]) if f["source_path"] else None

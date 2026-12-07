@@ -5,6 +5,7 @@
  */
 import { el, pageHead, card, segmented, mark, icon, statePill, badge, emptyNote, clear, dl, headline, lu } from '../lib/dom.js';
 import * as fmt from '../lib/fmt.js';
+import { collator } from '../../../js/lib/i18n.js';
 import { STATES, norm, worst, fillState } from '../lib/state.js';
 import { serviceStats } from '../lib/derive.js';
 import { bulletRow } from '../charts/bullet.js';
@@ -57,7 +58,7 @@ export function render(root, data, ctx) {
         el('span.tree__counts', ...countBadges(counts, svcs.length)));
       details.append(head);
       const children = el('div.tree__children');
-      const groups = [...new Set(svcs.map((s) => s.group ?? 'Sonstige'))].sort((a, b) => (GROUP_ORDER.indexOf(a) + 100) % 100 - (GROUP_ORDER.indexOf(b) + 100) % 100 || a.localeCompare(b, 'de'));
+      const groups = [...new Set(svcs.map((s) => s.group ?? 'Sonstige'))].sort((a, b) => (GROUP_ORDER.indexOf(a) + 100) % 100 - (GROUP_ORDER.indexOf(b) + 100) % 100 || collator.compare(a, b));
       for (const g of groups) {
         const gs = svcs.filter((s) => (s.group ?? 'Sonstige') === g);
         children.append(el('div.tree__group', el('span.label', `${g} · ${gs.length}`)));

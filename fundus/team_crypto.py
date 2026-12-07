@@ -24,7 +24,8 @@ from nacl.secret import SecretBox
 
 from fundus import cloud_crypto as cc
 from fundus import pq_crypto as pq
-from fundus.cloud_crypto import CryptoError, b64, hkdf, unb64
+from fundus.cloud_crypto import CryptoError, CryptoUserError, b64, hkdf, unb64
+from fundus.i18n import UserError
 
 MAGIC = b"FUNDUSTEAM1\n"
 FORMAT = 1
@@ -50,9 +51,9 @@ def _key_context(team: str, epoch: int, uid: str) -> bytes:
 def seal_project_key(key: bytes, member: dict, team: str, epoch: int) -> str:
     """member: {uid, box_pk, kem_pk}. Returns the seal as JSON string (stored in cloud_teams/{team}.keys[uid][epoch])."""
     if not member.get("kem_pk") or not member.get("box_pk"):
-        raise CryptoError(f"Mitglied {member.get('uid')} hat keine quantensicheren Schlüssel (Fundus Cloud aktualisieren)")
+        raise CryptoUserError("team_crypto.member_no_pq", uid=member.get('uid'))
     if len(key) != 32:
-        raise ValueError("Projektschlüssel: 32 Byte erwartet")
+        raise UserError("team_crypto.project_key_length")
     return json.dumps(pq.seal(key, member, _key_context(team, epoch, member["uid"])))
 
 
@@ -60,10 +61,10 @@ def open_project_key(sealed: str, ident: dict, team: str, epoch: int) -> bytes:
     try:
         obj = json.loads(sealed)
     except (ValueError, TypeError) as e:
-        raise CryptoError("Projektschlüssel unlesbar") from e
+        raise CryptoUserError("team_crypto.project_key_unreadable") from e
     key = pq.open_sealed(obj, ident, _key_context(team, epoch, ident["uid"]))
     if len(key) != 32:
-        raise CryptoError("Projektschlüssel hat die falsche Länge")
+        raise CryptoUserError("team_crypto.project_key_wrong_length")
     return key
 
 
@@ -80,7 +81,7 @@ def decrypt_meta(key: bytes, team: str, gid: str, blob: str) -> dict:
     try:
         return json.loads(SecretBox(_meta_key(key, team, gid)).decrypt(unb64(blob)))
     except (NaclCryptoError, ValueError, TypeError) as e:
-        raise CryptoError("Metadaten lassen sich nicht entschlüsseln (falscher Schlüssel oder verändert)") from e
+        raise CryptoUserError("team_crypto.meta_undecryptable") from e
 
 
 # ---------------------------------------------------------------- versions
@@ -92,7 +93,7 @@ def encrypt_version(src, dst, key: bytes, ident: dict, *, team: str, gid: str, v
                     extra: dict | None = None) -> dict:
     """Encrypt the plain version file src to dst. Returns the signed header (with size and sha256 of the plaintext)."""
     if not pq.has_pq(ident):
-        raise CryptoError("eigene quantensichere Schlüssel fehlen (Fundus Cloud neu verbinden)")
+        raise CryptoUserError("team_crypto.own_pq_missing")
     src, dst = Path(src), Path(dst)
     size = src.stat().st_size
     hdr = {"t": "fundus-team-version", "format": FORMAT, "team": team, "gid": gid, "version": int(version),
@@ -109,20 +110,20 @@ def encrypt_version(src, dst, key: bytes, ident: dict, *, team: str, gid: str, v
 def read_version_header(path) -> tuple[dict, bytes, dict, int]:
     with open(path, "rb") as f:
         if f.read(len(MAGIC)) != MAGIC:
-            raise CryptoError("keine Fundus-Team-Version")
+            raise CryptoUserError("team_crypto.not_a_version")
         (n,) = struct.unpack(">I", f.read(4))
         if n > 1 << 20:
-            raise CryptoError("Versionskopf zu gross")
+            raise CryptoUserError("team_crypto.header_too_large")
         hbytes = f.read(n)
         (m,) = struct.unpack(">I", f.read(4))
         if m > 1 << 16:
-            raise CryptoError("Signatur zu gross")
+            raise CryptoUserError("team_crypto.signature_too_large")
         sbytes = f.read(m)
         pos = f.tell()
     try:
         return json.loads(hbytes), hbytes, json.loads(sbytes), pos
     except ValueError as e:
-        raise CryptoError("Versionskopf unlesbar") from e
+        raise CryptoUserError("team_crypto.header_unreadable") from e
 
 
 def decrypt_version(src, dst, key: bytes, author: dict, *, team: str, gid: str, version: int, epoch: int) -> dict:
@@ -134,14 +135,14 @@ def decrypt_version(src, dst, key: bytes, author: dict, *, team: str, gid: str, 
     want = {"team": team, "gid": gid, "version": int(version), "epoch": int(epoch), "author_uid": author["uid"]}
     got = {k: hdr.get(k) for k in want}
     if got != want or hdr.get("format") != FORMAT or hdr.get("t") != "fundus-team-version":
-        raise CryptoError(f"Versionskopf passt nicht zum Register (erwartet {want}, gefunden {got})")
+        raise CryptoUserError("team_crypto.header_mismatch", want=want, got=got)
     try:
         with open(src, "rb") as fin, open(dst, "wb") as fout:
             fin.seek(pos)
             sha = cc.stream_decrypt(fin, fout, _version_key(key, team, gid, version), hashlib.sha256(hbytes).digest(),
                                     hdr.get("size"))
         if sha != hdr.get("sha256"):
-            raise CryptoError("Prüfsumme stimmt nicht")
+            raise CryptoUserError("team_crypto.checksum_mismatch")
     except BaseException:
         dst.unlink(missing_ok=True)
         raise
@@ -162,9 +163,9 @@ def verify_head(team: str, gid: str, head: dict, author: dict) -> None:
     try:
         sig = json.loads(head.get("sig") or "")
     except ValueError as e:
-        raise CryptoError("Register-Kopf ohne gültige Signatur") from e
+        raise CryptoUserError("team_crypto.head_unsigned") from e
     if head.get("author_uid") != author.get("uid"):
-        raise CryptoError("Register-Kopf: Autorin passt nicht")
+        raise CryptoUserError("team_crypto.head_author")
     pq.verify(head_payload(team, gid, head), sig, author, "team-head")
 
 
@@ -182,7 +183,7 @@ def verify_invite(team, inviter: dict, invitee_uid, epoch, project_title, sig: s
     try:
         obj = json.loads(sig or "")
     except ValueError as e:
-        raise CryptoError("Einladung ohne gültige Signatur") from e
+        raise CryptoUserError("team_crypto.invitation_unsigned") from e
     pq.verify(invite_payload(team, inviter["uid"], invitee_uid, epoch, project_title), obj, inviter, "team-invite")
 
 
@@ -199,5 +200,5 @@ def verify_members(team, epoch, members, owner: dict, sig: str) -> None:
     try:
         obj = json.loads(sig or "")
     except ValueError as e:
-        raise CryptoError("Mitgliederliste ohne gültige Signatur") from e
+        raise CryptoUserError("team_crypto.members_unsigned") from e
     pq.verify(members_payload(team, epoch, members, owner["uid"]), obj, owner, "team-members")

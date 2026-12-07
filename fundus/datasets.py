@@ -30,8 +30,18 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from fundus.geo import canonical_geo
-from fundus import config as _config
+from fundus import config as _config, i18n
+from fundus.i18n import UserError, UserLookupError, UserPermissionError, tr
 from fundus.store import Store, slug as _slug
+
+
+class UserFileNotFoundError(i18n.CodedError, FileNotFoundError):
+    """FileNotFoundError with a message code (fundus.i18n): text in the request's language, else as written."""
+
+    def __init__(self, code: str, **vars):
+        self._init_coded(code, vars)
+        FileNotFoundError.__init__(self, self.text())
+
 
 TABLE_EXT = {"csv", "tsv", "txt", "dat", "xlsx", "xlsm", "json", "jsonl", "ndjson", "parquet", "gz"}   # gz: only .csv.gz/.tsv.gz   # .dat: delimited text (Census: '|')
 DOC_EXT = {"pdf", "md", "docx", "doc", "rtf", "html", "htm", "xhtml", "pptx", "odt", "xml"}      # .xml: e.g. SDMX structures; .xhtml: EUR-Lex
@@ -332,7 +342,7 @@ def _collect(paths) -> list[Path]:
         elif p.is_file():
             out.append(p)
         else:
-            raise FileNotFoundError(f"not found: {p}")
+            raise UserFileNotFoundError("datasets.not_found_path", path=p)
     return out
 
 
@@ -369,34 +379,34 @@ def add(store: Store, paths, title: str | None = None, description: str | None =
     from fundus import dataset_storage as dst
     origin = dst.check_origin(origin)
     if drop_source and origin != "downloaded" and not (dataset not in (None, "") and _row(store, dataset)["origin"] == "downloaded"):
-        raise ValueError("drop_source only for origin='downloaded' (re-obtainable raw data from a public source)")
+        raise UserError("datasets.drop_source_downloaded")
     if kind and kind not in KINDS:
-        raise ValueError(f"kind: {' | '.join(KINDS)}")
+        raise UserError("datasets.kind", kinds=' | '.join(KINDS))
     if table_scope and table_scope not in TABLE_SCOPES:
-        raise ValueError(f"table_scope: {' | '.join(TABLE_SCOPES)}")
+        raise UserError("datasets.table_scope", scopes=' | '.join(TABLE_SCOPES))
     for x in _input_refs(inputs):
         _row(store, x["ref"])                # unknown inputs fail before any file is copied
     if visibility not in ("public", "internal"):
-        raise ValueError("visibility: public | internal")
+        raise UserError("datasets.visibility")
     if frequency and frequency not in FREQUENCIES:
-        raise ValueError(f"frequency: {' | '.join(FREQUENCIES)}")
+        raise UserError("datasets.frequency", frequencies=' | '.join(FREQUENCIES))
     if next_expected and not ISO_MONTH.match(next_expected):
-        raise ValueError("next_expected: ISO month, e.g. 2027-09")
+        raise UserError("datasets.next_expected_format")
     if retrieved_at and not ISO_MONTH.match(retrieved_at):
-        raise ValueError("retrieved_at: ISO date, e.g. 2026-11-03")
+        raise UserError("datasets.retrieved_at_format")
     if dataset not in (None, "") and (_row(store, dataset)["holding"] or "stored") == "reference":
-        raise ValueError("this dataset is a reference (raw data stays where it is); register a new reference instead")
+        raise UserError("datasets.is_reference")
     from fundus import dataset_texts as tx
     existing = _row(store, dataset) if dataset not in (None, "") else None
     text = bool(text or act_type or (existing is not None and tx.is_text(existing)))
     if text:
         if kind or crosswalk or table_scope:
-            raise ValueError("a text with versions has no kind/crosswalk/table_scope")
+            raise UserError("datasets.text_no_kind")
         tmeta = tx.check_meta(act_type=act_type, valid_from=valid_from, valid_to=valid_to, published_at=published_at,
                               need_act_type=existing is None or not tx.is_text(existing))
     files = _collect(paths)
     if not files:
-        raise ValueError("no files")
+        raise UserError("datasets.no_files")
     tables, docs, skipped = [], [], []
     work = files_dir(store) / "incoming" / f"w{os.getpid()}-{threading.get_ident()}-{datetime.now():%H%M%S%f}"
     work.mkdir(parents=True, exist_ok=True)
@@ -432,7 +442,7 @@ def add(store: Store, paths, title: str | None = None, description: str | None =
     finally:
         shutil.rmtree(work, ignore_errors=True)
     if not tables and not docs:
-        raise ValueError("nothing importable: " + "; ".join(s["why"] for s in skipped[:3]))
+        raise UserError("datasets.nothing_importable", reasons="; ".join(s["why"] for s in skipped[:3]))
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     with store.batch(actor):
         if dataset not in (None, ""):
@@ -730,7 +740,7 @@ def _describe_answer(store: Store, d, tabs, prompt: str, llm=None, extra: dict |
     try:
         ans = (llm or _chat()).complete("You answer with JSON only.", prompt)
         if not isinstance(ans, dict):
-            raise ValueError("answer is not a JSON object")
+            raise UserError("datasets.answer_not_object")
     except Exception as e:
         n = int((re.search(r"\[attempt (\d+)", d["error"] or "") or [0, 0])[1]) + 1 if d["status"] == "failed" else 1
         store.db.execute("UPDATE dataset SET status = 'failed', error = ? WHERE id = ?",
@@ -793,7 +803,7 @@ def _row(store: Store, ref):
     r = store.db.execute("SELECT * FROM dataset WHERE id = ?", (int(m.group(1)),)).fetchone() if m else \
         store.db.execute("SELECT * FROM dataset WHERE slug = ?", (s,)).fetchone()
     if r is None:
-        raise LookupError(f"dataset {ref} not found")
+        raise UserLookupError("datasets.not_found", ref=ref)
     return r
 
 
@@ -901,7 +911,7 @@ def _text(store: Store, d) -> str:
                                      " ".join(f"{k} {v}" for k, v in (ann.get("columns") or {}).items()),
                                      " ".join(code_systems_of(d).values()), d["kind"] if d["kind"] != "data" else "",
                                      d["identifier"], d["jurisdiction"], d["issuer"],
-                                     f"{d['act_type']} {_texts().LABELS[d['act_type']]} text" if d["act_type"] else "",
+                                     f"{d['act_type']} {i18n.resolve(_texts().LABELS[d['act_type']], i18n.DEFAULT)} text" if d["act_type"] else "",
                                      " ".join(r[0] for r in store.db.execute("SELECT version_label FROM dataset_version WHERE "
                                               "dataset_id = ? AND version_label IS NOT NULL", (d["id"],))) if d["act_type"] else "",
                                      " ".join(f"{p_.get('from_system')} {p_.get('to_system')}" for p_ in _json(d["crosswalk"], {}).get("pairs") or []))
@@ -921,14 +931,14 @@ def search(store: Store, text: str = "", project: str | None = None, include_int
         where.append("lifecycle != 'withdrawn'")
     elif lifecycle != "all":
         if lifecycle not in ("active", "superseded", "withdrawn"):
-            raise ValueError("lifecycle: active | superseded | withdrawn | all")
+            raise UserError("datasets.lifecycle_filter")
         where.append("lifecycle = ?")
         args.append(lifecycle)
     if kind == "text":
         where.append("act_type IS NOT NULL")
     elif kind:
         if kind not in KINDS:
-            raise ValueError(f"kind: {' | '.join(KINDS)} | text")
+            raise UserError("datasets.kind_or_text", kinds=' | '.join(KINDS))
         where.append("kind = ? AND act_type IS NULL")
         args.append(kind)
     if jurisdiction:
@@ -965,23 +975,23 @@ def get(store: Store, ref, include_internal: bool = True, project: str | None = 
     from fundus import dataset_catalog as cat
     d = _row(store, ref)
     if not _visible(d, include_internal, project, store):
-        raise PermissionError(f"dataset {ref} is internal; pass include_internal=true or its project")
+        raise UserPermissionError("datasets.internal", ref=ref)
     out = {}
     life = d["lifecycle"] or "active"
     if life == "superseded":
         s = store.db.execute("SELECT title FROM dataset WHERE id = ?", (d["superseded_by"],)).fetchone()
-        out["notice"] = (f"ERSETZT: dieser Datensatz ist ersetzt durch dataset:{d['superseded_by']}"
-                         f"{' (' + s[0] + ')' if s else ''} – für neue Analysen den Nachfolger verwenden.")
+        out["notice"] = (tr("datasets.notice.superseded_titled", id=d["superseded_by"], title=s[0]) if s
+                         else tr("datasets.notice.superseded", id=d["superseded_by"]))
     elif life == "withdrawn":
-        out["notice"] = ("ZURÜCKGEZOGEN: dieser Datensatz ist zurückgezogen und soll nicht mehr verwendet werden"
-                         + (f" ({d['lifecycle_note']})" if d["lifecycle_note"] else "") + ".")
+        out["notice"] = (tr("datasets.notice.withdrawn_note", note=d["lifecycle_note"]) if d["lifecycle_note"]
+                         else tr("datasets.notice.withdrawn"))
     if (d["holding"] or "stored") == "reference":
         loc = cat.location(store, d["id"], manifest=False) or {}
         out["notice"] = ((out["notice"] + " ") if out.get("notice") else "") + \
-            f"REFERENZ: die Daten liegen unter {loc.get('path')}, nicht in Fundus gespeichert (keine Vorschau, keine Abfrage)."
+            tr("datasets.notice.reference", path=loc.get("path"))
     if d["evicted_at"]:
-        out["notice"] = ((out["notice"] + " ") if out.get("notice") else "") + _storage().NOTICE + \
-            f" – ausgelagert am {d['evicted_at'][:10]}; Vorschau zeigt eine Stichprobe."
+        out["notice"] = ((out["notice"] + " ") if out.get("notice") else "") + \
+            tr("datasets.notice.evicted", date=d["evicted_at"][:10])
     out.update(_brief(store, d))
     ann = json.loads(d["annotation"] or "{}")
     meanings = ann.get("columns") or {}
@@ -1039,7 +1049,7 @@ def get(store: Store, ref, include_internal: bool = True, project: str | None = 
     from fundus import research
     out["research"] = research.research_for_dataset(store, d["id"], include_internal=include_internal, project=project)
     if d["act_type"]:
-        out["text"] = {"act_type_label": _texts().LABELS[d["act_type"]],
+        out["text"] = {"act_type_label": str(_texts().LABELS[d["act_type"]]),
                        "how_to_use": "A text with versions: versions[] has valid_from/valid_to and the files of each version; "
                                      "fundus_dataset(ref, action='at', at='YYYY-MM-DD') names the version valid at a date. "
                                      "The files are stored as delivered – parse or compare them only in a concrete analysis "
@@ -1058,21 +1068,20 @@ def get(store: Store, ref, include_internal: bool = True, project: str | None = 
 def _refuse_reference(store: Store, d) -> None:
     if (d["holding"] or "stored") == "reference":
         r = store.db.execute("SELECT path FROM dataset_location WHERE dataset_id = ? ORDER BY version DESC LIMIT 1", (d["id"],)).fetchone()
-        raise ValueError(f"dataset:{d['id']} liegt als Referenz unter {r[0] if r else '?'}, nicht in Fundus gespeichert – "
-                         "keine Vorschau und keine Abfrage; die Dateien dort direkt lesen")
+        raise UserError("datasets.reference_no_preview", id=d['id'], path=r[0] if r else '?')
 
 
 def _table(store: Store, d, table) -> "sqlite3.Row":
     _refuse_reference(store, d)
     tabs = _tables(store, d)
     if not tabs:
-        raise LookupError("this dataset has no table")
+        raise UserLookupError("datasets.no_table")
     if table in (None, ""):
         return tabs[0]
     for t in tabs:
         if str(t["id"]) == str(table) or t["table_name"] == table or t["name"] == table:
             return t
-    raise LookupError(f"no table '{table}' (tables: {', '.join(t['table_name'] for t in tabs)})")
+    raise UserLookupError("datasets.unknown_table", table=table, tables=', '.join(t['table_name'] for t in tabs))
 
 
 def preview(store: Store, ref, table=None, offset: int = 0, limit: int = 100, order: str | None = None) -> dict:
@@ -1083,7 +1092,7 @@ def preview(store: Store, ref, table=None, offset: int = 0, limit: int = 100, or
     if t["evicted_at"]:                       # evicted: served from the stored sample (≤ 1000 rows)
         sample = _storage().samples_of(store, d["id"]).get(t["id"])
         if not sample:
-            raise ValueError(_storage().NOTICE + " (für diese Tabelle gibt es keine Stichprobe)")
+            raise UserError("datasets.evicted_no_sample")
     con = _duck(store)
     try:
         src = f"read_parquet({_q(sample['path'] if sample else file_path(store, t['parquet_sha'], 'parquet'))})"
@@ -1101,7 +1110,7 @@ def preview(store: Store, ref, table=None, offset: int = 0, limit: int = 100, or
            "columns": cols, "rows": rows}
     if sample:
         out.update({"total": sample["rows"], "total_full": t["rows"], "sample": True,
-                    "notice": f"{_storage().NOTICE}. Vorschau aus der Stichprobe ({sample['rows']} von {t['rows']} Zeilen)."})
+                    "notice": tr("datasets.notice.sample_preview", rows=sample["rows"], total=t["rows"])})
     return out
 
 
@@ -1135,10 +1144,10 @@ def query(store: Store, ref, sql: str, limit: int = 500) -> dict:
     d = _row(store, ref)
     _refuse_reference(store, d)
     if any(t["evicted_at"] for t in _tables(store, d)):
-        raise ValueError(_storage().NOTICE + " – Abfragen erst nach dem Anfordern; die Vorschau zeigt eine Stichprobe.")
+        raise UserError("datasets.evicted_query")
     sql = (sql or "").strip().rstrip(";")
     if not re.match(r"(?is)^\s*(select|with)\b", sql) or ";" in sql or _FORBIDDEN.search(re.sub(r"'[^']*'", "''", sql)):
-        raise ValueError("only one SELECT/WITH query over the dataset's tables (no file functions, no writes)")
+        raise UserError("datasets.select_only")
     con = _duck(store)
     taken: set = set()
     views = {}
@@ -1166,7 +1175,7 @@ def query(store: Store, ref, sql: str, limit: int = 500) -> dict:
             timer.cancel()
     except Exception as e:
         if "interrupt" in str(e).lower():
-            raise ValueError(f"query took longer than {QUERY_TIMEOUT} s") from None
+            raise UserError("datasets.query_timeout", seconds=QUERY_TIMEOUT) from None
         if isinstance(e, ValueError):
             raise
         raise ValueError(f"SQL: {e}"[:500]) from None
@@ -1182,7 +1191,7 @@ def update(store: Store, ref, changes: dict, actor: str = "cli") -> dict:
     d = _row(store, ref)
     bad = set(changes) - EDITABLE
     if bad:
-        raise ValueError(f"cannot change {sorted(bad)} (editable: {sorted(EDITABLE)})")
+        raise UserError("datasets.cannot_change", bad=sorted(bad), editable=sorted(EDITABLE))
     changes = dict(changes)
     inputs = changes.pop("inputs", None)
     confirm_public = bool(changes.pop("confirm_public", False))
@@ -1192,8 +1201,7 @@ def update(store: Store, ref, changes: dict, actor: str = "cli") -> dict:
     if changes.get("visibility") == "public" and d["visibility"] != "public":
         internal = internal_inputs(store, d["id"])
         if internal and not confirm_public:
-            raise ValueError(f"dataset:{d['id']} is built from internal data ({', '.join(internal)}); publishing it could leak "
-                             "them – check that nothing internal is in it, then pass confirm_public=true")
+            raise UserError("datasets.confirm_public", id=d['id'], inputs=', '.join(internal))
         if internal:
             warnings.append(f"published although built from internal {', '.join(internal)} (confirmed)")
     ch = {}
@@ -1203,15 +1211,15 @@ def update(store: Store, ref, changes: dict, actor: str = "cli") -> dict:
         elif k == "tags":
             v = json.dumps({f: list(vals) for f, vals in (v or {}).items() if f in ("industry", "topic", "region")})
         elif k == "visibility" and v not in ("public", "internal"):
-            raise ValueError("visibility: public | internal")
+            raise UserError("datasets.visibility")
         elif k == "act_type" and v not in (None, "") and v not in _texts().ACT_TYPES:
-            raise ValueError(f"act_type: {' | '.join(_texts().ACT_TYPES)}")
+            raise UserError("datasets.act_type", types=' | '.join(_texts().ACT_TYPES))
         elif k == "frequency" and v not in (None, "") and v not in FREQUENCIES:
-            raise ValueError(f"frequency: {' | '.join(FREQUENCIES)}")
+            raise UserError("datasets.frequency", frequencies=' | '.join(FREQUENCIES))
         elif k in ("next_expected", "last_checked", "retrieved_at") and v not in (None, "") and not ISO_MONTH.match(str(v).strip()):
-            raise ValueError(f"{k}: ISO month or date, e.g. 2027-09")
+            raise UserError("datasets.month_or_date", field=k)
         elif k == "url" and v and re.match(r"(?i)\s*(javascript|data|vbscript):", str(v)):
-            raise ValueError("url: no javascript:, data: or vbscript: addresses")
+            raise UserError("datasets.url_scheme")
         elif k == "project":
             v = _slug(v) if v else None
         elif k == "origin":
@@ -1258,11 +1266,11 @@ def _update_linked(store: Store, did: int, linked: dict) -> list[str]:
     ch, warn = {}, []
     if "table_scope" in linked:
         if linked["table_scope"] not in TABLE_SCOPES:
-            raise ValueError(f"table_scope: {' | '.join(TABLE_SCOPES)}")
+            raise UserError("datasets.table_scope", scopes=' | '.join(TABLE_SCOPES))
         ch["table_scope"] = linked["table_scope"]
     kind = linked.get("kind", d["kind"])
     if kind not in KINDS:
-        raise ValueError(f"kind: {' | '.join(KINDS)}")
+        raise UserError("datasets.kind", kinds=' | '.join(KINDS))
     if "crosswalk" in linked and linked["crosswalk"]:
         kind = "crosswalk"
     ch["kind"] = kind
@@ -1273,7 +1281,7 @@ def _update_linked(store: Store, did: int, linked: dict) -> list[str]:
         cur = code_systems_of(d2)
         new = linked["code_systems"] or {}
         if not isinstance(new, dict):
-            raise ValueError('code_systems: {"column": "NAICS-2022"}')
+            raise UserError("datasets.code_systems_format")
         merged = {**cur, **new} if new else {}
         merged = {k: v for k, v in merged.items() if v not in (None, "")}
         ch["code_systems"] = _check_code_systems(store, d2, merged)
@@ -1283,8 +1291,7 @@ def _update_linked(store: Store, did: int, linked: dict) -> list[str]:
         if meta is None:
             meta = {k: v for k, v in _json(d2["crosswalk"], {}).items() if k != "pairs"}
         if not meta:
-            raise ValueError("kind 'crosswalk' needs crosswalk metadata: {from_system, to_system, …} or from_system/to_system columns "
-                             "named in crosswalk.columns")
+            raise UserError("datasets.crosswalk_needs_meta")
         ch["crosswalk"] = _check_crosswalk(store, d2, meta)
         store.db.execute("UPDATE dataset SET crosswalk = ? WHERE id = ?", (ch["crosswalk"], did))
     elif "crosswalk" in linked or d2["crosswalk"]:
@@ -1351,14 +1358,14 @@ def resolve_file(store: Store, name: str) -> tuple[Path, str]:
     """GET /datasets/<sha>.<ext>: a stored file of a dataset (originals, documents, Parquet copies)."""
     m = re.fullmatch(r"([0-9a-f]{64})\.([a-z0-9]{1,8})", name or "")
     if not m:
-        raise ValueError("bad file name")
+        raise UserError("datasets.bad_file_name")
     sha, ext = m.groups()
     if not store.db.execute("SELECT 1 FROM dataset_file WHERE (sha = ? AND ext = ?) OR (parquet_sha = ? AND ? = 'parquet')",
                             (sha, ext, sha, ext)).fetchone():
-        raise LookupError("not found")
+        raise UserLookupError("datasets.file_not_found")
     p = file_path(store, sha, ext)
     if not p.is_file():
-        raise LookupError("not found")
+        raise UserLookupError("datasets.file_not_found")
     ctype = {"csv": "text/csv", "tsv": "text/tab-separated-values", "txt": "text/plain", "json": "application/json",
              "jsonl": "application/x-ndjson", "ndjson": "application/x-ndjson", "parquet": "application/vnd.apache.parquet",
              "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "pdf": "application/pdf",
@@ -1398,7 +1405,7 @@ def metrics(store: Store, days: int = 30) -> dict:
                 stored += p.stat().st_size if p.exists() else 0
     fmt_rows = [{"format": r[0], "files": r[1], "bytes": r[2]} for r in q(
         f"SELECT f.ext, count(*), coalesce(sum(f.bytes), 0) {cur} GROUP BY 1 ORDER BY 2 DESC")]
-    proj = [{"project": r[0] or "ohne Projekt", "datasets": r[1]} for r in q(
+    proj = [{"project": r[0] or tr("datasets.no_project"), "datasets": r[1]} for r in q(
         f"SELECT d.project, count(*) FROM dataset d WHERE {live} GROUP BY 1 ORDER BY 2 DESC")]
     largest = [{"id": r[0], "slug": r[1], "title": r[2], "rows": r[3], "bytes": r[4]} for r in q(
         f"SELECT d.id, d.slug, d.title, coalesce(sum(CASE WHEN f.role = 'table' THEN f.rows END), 0) rws, "
@@ -1494,7 +1501,7 @@ def mark_checked(store: Store, ref, next_expected: str | None = None, update_hin
     today = today or date.today()
     d = _row(store, ref)
     if next_expected and not ISO_MONTH.match(next_expected):
-        raise ValueError("next_expected: ISO month, e.g. 2027-09")
+        raise UserError("datasets.next_expected_format")
     ch = {"last_checked": today.isoformat()}
     if next_expected:
         ch["next_expected"] = next_expected
@@ -1542,7 +1549,7 @@ def _check_code_systems(store: Store, d, value) -> str | None:
     if value in (None, "", {}):
         return None
     if not isinstance(value, dict):
-        raise ValueError('code_systems: {"column": "NAICS-2022"} or {"table/column": "NACE-2"}')
+        raise UserError("datasets.code_systems_format_table")
     cols = {}
     for t in _tables(store, d):
         for c in _json(t["profile"], {}).get("columns", []):
@@ -1552,7 +1559,7 @@ def _check_code_systems(store: Store, d, value) -> str | None:
         k = str(k).strip()
         table, _, col = k.rpartition("/")
         if col not in cols or (table and table not in cols[col]):
-            raise ValueError(f"code_systems: no column '{k}' (columns: {', '.join(sorted(cols)[:40])})")
+            raise UserError("datasets.code_systems_no_column", column=k, columns=', '.join(sorted(cols)[:40]))
         if v not in (None, ""):
             out[k] = str(v).strip()
     return json.dumps(out, ensure_ascii=False) if out else None
@@ -1587,27 +1594,26 @@ def _check_crosswalk(store: Store, d, value) -> str | None:
     if value in (None, "", {}):
         return None
     if not isinstance(value, dict):
-        raise ValueError("crosswalk: {from_system, to_system, from_version, to_version, valid_from, valid_to, quality, method, "
-                         "table, columns: {role: column}}")
+        raise UserError("datasets.crosswalk_format")
     bad = set(value) - set(XWALK_META) - {"pairs"}
     if bad:
-        raise ValueError(f"crosswalk: unknown keys {sorted(bad)} (allowed: {', '.join(XWALK_META)})")
+        raise UserError("datasets.crosswalk_unknown_keys", bad=sorted(bad), allowed=', '.join(XWALK_META))
     meta = {k: v for k, v in value.items() if k in XWALK_META and v not in (None, "", {})}
     cols = meta.get("columns") or {}
     if set(cols) - set(XWALK_ROLES):
-        raise ValueError(f"crosswalk.columns: roles are {', '.join(XWALK_ROLES)}")
+        raise UserError("datasets.crosswalk_roles", roles=', '.join(XWALK_ROLES))
     try:
         t = _table(store, d, meta.get("table"))
     except LookupError as e:
-        raise ValueError(f"crosswalk: {e}") from None
+        raise UserError("datasets.crosswalk_error", error=e) from None
     names = {c["name"] for c in _json(t["profile"], {}).get("columns", [])}
     roles = {**{r: r for r in XWALK_ROLES}, **cols}
     for need in ("from_code", "to_code"):
         if roles[need] not in names:
-            raise ValueError(f"crosswalk: table '{t['table_name']}' has no column for {need} ('{roles[need]}'); map it in columns")
+            raise UserError("datasets.crosswalk_missing_column", table=t['table_name'], role=need, column=roles[need])
     meta["pairs"] = _xwalk_pairs(store, d, meta)
     if not meta["pairs"]:
-        raise ValueError("crosswalk: name from_system and to_system, or give the table from_system/to_system columns")
+        raise UserError("datasets.crosswalk_needs_systems")
     return json.dumps(meta, ensure_ascii=False, default=str)
 
 
@@ -1640,7 +1646,7 @@ def crosswalk_lookup(store: Store, system_from: str, system_to: str, codes=None,
     whole mapping up to `limit` rows). at: an ISO date – only rows valid then (valid_from/valid_to columns). A crosswalk
     that only holds the other direction is read backwards (marked 'reverse'; weights then do not apply as they are)."""
     if not system_from or not system_to:
-        raise ValueError("system_from and system_to are needed (fundus_dataset(action='crosswalk') without them lists the crosswalks)")
+        raise UserError("datasets.crosswalk_query_needs_systems")
     found = crosswalks(store, system_from, system_to, include_internal, project)
     codes = [str(codes)] if isinstance(codes, (str, int)) else [str(c) for c in (codes or [])]
     a, b = norm_system(system_from), norm_system(system_to)
@@ -1763,12 +1769,12 @@ def _set_inputs(store: Store, d, inputs, version: int | None = None) -> list[str
     for x in _input_refs(inputs):
         src = _row(store, x["ref"])
         if src["id"] == d["id"]:
-            raise ValueError("a dataset cannot be its own input")
+            raise UserError("datasets.own_input")
         if d["id"] in _ancestors(store, src["id"]):
-            raise ValueError(f"{x['ref']} is itself built from dataset:{d['id']} (cycle)")
+            raise UserError("datasets.input_cycle", ref=x['ref'], id=d['id'])
         ver = x["version"] or src["current_version"]
         if not 1 <= ver <= src["current_version"]:
-            raise ValueError(f"{x['ref']} has no version {ver}")
+            raise UserError("datasets.input_no_version", ref=x['ref'], version=ver)
         rows.append((d["id"], v, src["id"], ver, x["note"], datetime.now().strftime("%Y-%m-%d %H:%M:%S")))
     store.db.execute("DELETE FROM dataset_input WHERE dataset_id = ? AND version = ?", (d["id"], v))
     store.db.executemany("INSERT INTO dataset_input(dataset_id, version, input_id, input_version, note, created_at) VALUES (?,?,?,?,?,?)", rows)

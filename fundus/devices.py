@@ -22,6 +22,7 @@ import sqlite3
 from datetime import datetime, timedelta, timezone
 from urllib.parse import quote
 
+from fundus.i18n import UserError, UserLookupError
 from fundus.store import Store
 
 PREFIX = "fdk_"
@@ -30,23 +31,24 @@ TOUCH_EVERY = 300            # seconds: last_seen_at is written at most this oft
 NAME_MAX = 80
 SCOPES = ("all",)            # reserved for later: 'projects:<a>,<b>'
 CODES = ("token_missing", "token_invalid", "token_revoked")
-MESSAGES = {                 # German texts for people (the app shows its own wording per code)
-    "token_missing": "Kein Geräteschlüssel gesendet.",
-    "token_invalid": "Der Geräteschlüssel ist ungültig.",
-    "token_revoked": "Der Geräteschlüssel wurde widerrufen.",
-}
 PUBLIC_COLS = "id, name, scope, created_at, created_by, last_seen_at, revoked_at, revoked_by"
 
 
 class AuthError(Exception):
-    """Authentication failed. `code` is one of CODES (English, for the JSON `error` field); `message` is German."""
+    """Authentication failed. `code` is one of CODES (English, for the JSON `error` field); `message` is the text for
+    people (German unless the request sent X-Fundus-Lang)."""
 
     def __init__(self, code: str):
         if code not in CODES:
-            raise ValueError(f"unknown auth error code {code!r}")
+            raise UserError("devices.unknown_auth_code", value=repr(code))
         super().__init__(code)
         self.code = code
-        self.message = MESSAGES[code]
+
+    @property
+    def message(self) -> str:
+        """Text for people in the active language (fundus/locales: devices.<code>; the app shows its own wording)."""
+        from fundus import i18n
+        return i18n.tr(f"devices.{self.code}")
 
 
 def _utcnow() -> datetime:
@@ -85,11 +87,11 @@ def create(store: Store, name: str, actor: str = "cli", scope: str = "all", base
     `pair_path` is the pairing link (pair_link) for `base_url` (default: the configured public URL)."""
     name = " ".join(str(name or "").split())
     if not name:
-        raise ValueError("name: a name for the device, e.g. 'Falks iPhone'")
+        raise UserError("devices.name_missing")
     if len(name) > NAME_MAX:
-        raise ValueError(f"name: at most {NAME_MAX} characters")
+        raise UserError("devices.name_too_long", max=NAME_MAX)
     if scope not in SCOPES:
-        raise ValueError(f"scope: one of {', '.join(SCOPES)}")
+        raise UserError("devices.scope", scopes=', '.join(SCOPES))
     token = new_token()
     with store.batch(actor):
         cur = store.db.execute("INSERT INTO app_device(name, token_hash, scope, created_at, created_by) VALUES (?, ?, ?, ?, ?)",
@@ -111,7 +113,7 @@ def listing(store: Store) -> list[dict]:
 def get(store: Store, device_id: int) -> dict:
     r = store.db.execute(f"SELECT {PUBLIC_COLS} FROM app_device WHERE id = ?", (int(device_id),)).fetchone()
     if not r:
-        raise LookupError(f"device {device_id} not found")
+        raise UserLookupError("devices.not_found", device_id=device_id)
     return _public(r)
 
 
@@ -120,7 +122,7 @@ def revoke(store: Store, device_id: int, actor: str = "cli") -> dict:
     try:
         did = int(device_id)
     except (TypeError, ValueError):
-        raise ValueError("id: the device number (fundus devices list)") from None
+        raise UserError("devices.id_number") from None
     dev = get(store, did)
     if dev["revoked_at"]:
         return {**dev, "already": True}

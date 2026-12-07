@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 
 from fundus import exhibits as ex
+from fundus.i18n import UserError, UserLookupError
 from fundus.store import Store
 
 TIERS: dict[str, tuple[int, str]] = {"w2400": (2400, "webp")}   # tier -> (max width, format)
@@ -18,7 +19,7 @@ TIERS: dict[str, tuple[int, str]] = {"w2400": (2400, "webp")}   # tier -> (max w
 def tier_ext(tier: str) -> str:
     """'w2400' -> 'w2400.webp'."""
     if tier not in TIERS:
-        raise ValueError(f"unknown tier {tier!r} (known: {', '.join(TIERS)})")
+        raise UserError("image_tiers.unknown_tier", tier=repr(tier), items=', '.join(TIERS))
     return f"{tier}.{TIERS[tier][1]}"
 
 
@@ -33,7 +34,7 @@ def ensure_tier(store: Store, png_sha: str, tier: str) -> Path:
         return out
     src = ex.file_path(store, png_sha, "png")
     if not src.is_file():
-        raise LookupError("png not found")
+        raise UserLookupError("image_tiers.png_not_found")
     from PIL import Image
     width, fmt = TIERS[tier]
     out.parent.mkdir(parents=True, exist_ok=True)

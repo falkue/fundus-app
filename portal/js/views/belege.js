@@ -7,36 +7,38 @@
  * Zustand in der Adresse (#belege?q=…&kind=…&sel=quote:12), damit Links und Zurück funktionieren.
  * Tasten: / Suche · J/K oder ↑/↓ Zeile · Enter Inspector · Esc schliessen · C Zitat kopieren.
  */
+// i18n: done
 import { el, emptyNote, badge } from '../lib/dom.js';
 import * as fmt from '../lib/fmt.js';
+import { t, locale } from '../lib/i18n.js';
 import { copyText } from './daten-lib.js';
 import { openViewer } from './viewer.js';
 
 const arr = (v) => (Array.isArray(v) ? v : []);
 const PAGE = 100;
-export const KIND_LABEL = { observation: 'Zahl', fact: 'Fakt', quote: 'Zitat', study: 'Studie', practice: 'Praxis', forecast: 'Prognose' };
-const KIND_FACET = { observation: 'Zahl / Beobachtung', fact: 'Fakt', quote: 'Zitat', study: 'Studie', practice: 'Praxisbeispiel', forecast: 'Prognose' };
+export const KIND_LABEL = { observation: t('common.kind.observation'), fact: t('common.kind.fact'), quote: t('common.kind.quote'), study: t('common.kind.study'), practice: t('common.kind.practice'), forecast: t('common.kind.forecast') };
+const KIND_FACET = { observation: t('belege.facet.kind_observation'), fact: t('common.kind.fact'), quote: t('common.kind.quote'), study: t('common.kind.study'), practice: t('belege.facet.kind_practice'), forecast: t('common.kind.forecast') };
 export const STATUS = {
-  verified_independent: ['unabhängig geprüft', 'confirmed', 'Status verifiziert und von einer Person oder Gemini unabhängig bestätigt'],
-  verified_session: ['durch Session', 'session', 'Als verifiziert markiert von einer Claude-Session, einem Import oder der Kommandozeile – noch ohne unabhängige Prüfung'],
-  unverified: ['ungeprüft', 'un', 'Noch nicht gegen die Quelle geprüft'],
-  disputed: ['umstritten', 'open', 'Eine Prüfung hat Zweifel angemeldet'],
-  retracted: ['zurückgezogen', 'decide', 'Zurückgezogen (Dublette, falsch, ersetzt)'],
+  verified_independent: [t('belege.status.independent'), 'confirmed', t('belege.status.independent_title')],
+  verified_session: [t('belege.status.session'), 'session', t('belege.status.session_title')],
+  unverified: [t('common.stage.unchecked'), 'un', t('belege.status.unverified_title')],
+  disputed: [t('belege.status.disputed'), 'open', t('belege.status.disputed_title')],
+  retracted: [t('belege.status.retracted'), 'decide', t('belege.status.retracted_title')],
 };
-const FACET_TITLE = { industry: 'Branche', topic: 'Thema', region: 'Region', project: 'Projekt' };
+const FACET_TITLE = { industry: t('belege.facet.industry'), topic: t('belege.facet.topic'), region: t('belege.label.region'), project: t('belege.label.project') };
 const COLS = [
-  { id: 'kind', label: 'Art', sort: 'kind', fixed: false },
-  { id: 'label', label: 'Kennzahl / Aussage', sort: 'label', fixed: true },
-  { id: 'value', label: 'Wert', sort: 'value', num: true },
-  { id: 'unit', label: 'Einheit' },
-  { id: 'period', label: 'Periode', sort: 'period' },
-  { id: 'geo', label: 'Region' },
-  { id: 'source', label: 'Quelle · Herausgeber', sort: 'source' },
-  { id: 'status', label: 'Status', sort: 'status' },
-  { id: 'slides', label: 'Folien', sort: 'slides', num: true },
+  { id: 'kind', label: t('belege.label.kind'), sort: 'kind', fixed: false },
+  { id: 'label', label: t('belege.col.label'), sort: 'label', fixed: true },
+  { id: 'value', label: t('belege.col.value'), sort: 'value', num: true },
+  { id: 'unit', label: t('belege.col.unit') },
+  { id: 'period', label: t('belege.label.period'), sort: 'period' },
+  { id: 'geo', label: t('belege.label.region') },
+  { id: 'source', label: t('belege.col.source'), sort: 'source' },
+  { id: 'status', label: t('belege.label.status'), sort: 'status' },
+  { id: 'slides', label: t('belege.col.slides'), sort: 'slides', num: true },
 ];
 const COLS_KEY = 'fundus-belege-cols';
-const nf = new Intl.NumberFormat('de-CH', { maximumFractionDigits: 2 });
+const nf = new Intl.NumberFormat(locale, { maximumFractionDigits: 2 });
 
 async function api(path) {
   const r = await fetch(path, { cache: 'no-store' });
@@ -71,7 +73,7 @@ export function valueText(it) {
   if (it.value === null || it.value === undefined) return it.value_text ?? '';
   return nf.format(it.value);
 }
-const SHORT = { verified_independent: 'unabhängig', verified_session: 'Session', retracted: 'zurückgez.' };
+const SHORT = { verified_independent: t('belege.status.independent_short'), verified_session: t('belege.status.session_short'), retracted: t('belege.status.retracted_short') };
 export function statusMark(s, short = false) {
   const [word, tone, title] = STATUS[s] ?? [s, 'un', ''];
   return el('span.bl-st', { class: `bl-st bl-st--${tone}`, title: `${word}: ${title}` }, el('span.bl-st__dot', { 'aria-hidden': 'true' }), el('span', short ? (SHORT[s] ?? word) : word));
@@ -96,10 +98,10 @@ export function render(root, ctx) {
 
   const head = el('div.bl-head');
   const body = el('div.bl-body');
-  const facets = el('aside.bl-facets', { 'aria-label': 'Filter' });
+  const facets = el('aside.bl-facets', { 'aria-label': t('belege.tools.filter') });
   const tableWrap = el('div.bl-tablewrap');
   const main = el('div.bl-main', tableWrap);
-  const insp = el('aside.bl-insp', { 'aria-label': 'Beleg im Detail', hidden: true });
+  const insp = el('aside.bl-insp', { 'aria-label': t('belege.insp.aria'), hidden: true });
   body.append(facets, main, insp);
   root.append(el('div.bl', head, body));
   root.closest('.main__inner')?.classList.add('main__inner--wide');
@@ -119,15 +121,15 @@ export function render(root, ctx) {
   }
 
   // ------------------------------------------------------------ Kopf
-  const search = el('input.input.bl-search__input', { type: 'search', value: st.q, placeholder: 'Suchen oder fragen: „Kunden im Autohandel nutzen KI“', 'aria-label': 'Belege durchsuchen' });
-  const modeHint = el('span.bl-search__hint', 'semantisch + Volltext');
+  const search = el('input.input.bl-search__input', { type: 'search', value: st.q, placeholder: t('belege.search.placeholder'), 'aria-label': t('belege.search.aria') });
+  const modeHint = el('span.bl-search__hint', t('belege.search.mode_hybrid'));
   const meta = el('span.bl-meta');
-  const colsBtn = el('button.btn.btn--small', { type: 'button', 'aria-haspopup': 'menu' }, 'Spalten ▾');
-  const csvBtn = el('a.btn.btn--small', { href: '#', download: 'fundus-belege.csv' }, 'Export CSV');
-  const filterBtn = el('button.btn.btn--small.bl-filterbtn', { type: 'button', 'aria-expanded': 'false' }, 'Filter');
+  const colsBtn = el('button.btn.btn--small', { type: 'button', 'aria-haspopup': 'menu' }, t('belege.tools.columns'));
+  const csvBtn = el('a.btn.btn--small', { href: '#', download: 'fundus-belege.csv' }, t('belege.tools.csv'));   // i18n-ignore: file name
+  const filterBtn = el('button.btn.btn--small.bl-filterbtn', { type: 'button', 'aria-expanded': 'false' }, t('belege.tools.filter'));
   const dueLink = el('a.bl-due', { href: '#belege?due=1' });
   const searchBox = el('label.bl-search', el('span.bl-search__icon', { 'aria-hidden': 'true' }, '⌕'), search, modeHint);
-  head.append(el('h1', 'Belege'), meta, searchBox,
+  head.append(el('h1', t('belege.head.title')), meta, searchBox,
     el('div.bl-tools', dueLink, filterBtn, colsBtn, csvBtn));
   let timer = null;
   search.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(() => { st.q = search.value.trim(); st.page = 0; st.sort = ''; load(); }, 350); });
@@ -155,20 +157,20 @@ export function render(root, ctx) {
       st.data = d;
       st.cursor = Math.max(-1, arr(d.items).findIndex((x) => x.ref === st.sel));
       drawHead(); drawFacets(); drawTable();
-      ctx.setStatus('ok', `verbunden · ${fmt.int(d.all)} Belege`);
+      ctx.setStatus('ok', t('common.conn.connected_with', { what: t('belege.head.count', { n: fmt.int(d.all), count: d.all }) }));
       if (st.sel) openInspector(st.sel, false);
     } catch (e) {
-      if (alive && me === loadId) tableWrap.replaceChildren(el('div.alert.alert--error', `Belege nicht ladbar: ${e.message}`));
+      if (alive && me === loadId) tableWrap.replaceChildren(el('div.alert.alert--error', t('belege.error.not_loadable', { msg: e.message })));
     } finally { tableWrap.classList.remove('is-loading'); }
   }
 
   function drawHead() {
     const d = st.data;
-    meta.textContent = d ? `${fmt.int(d.all)} · Zahlen, Fakten, Zitate, Studien, Prognosen` : '';
-    modeHint.textContent = !st.q ? 'semantisch + Volltext' : d?.fallback ? 'nur Volltext' : d?.mode === 'lexical' ? 'Volltext' : 'semantisch + Volltext';
-    modeHint.title = d?.fallback ? `Semantische Suche nicht verfügbar: ${d.fallback}` : '';
+    meta.textContent = d ? t('belege.head.meta', { n: fmt.int(d.all) }) : '';
+    modeHint.textContent = !st.q ? t('belege.search.mode_hybrid') : d?.fallback ? t('belege.search.mode_fallback') : d?.mode === 'lexical' ? t('belege.search.mode_lexical') : t('belege.search.mode_hybrid');
+    modeHint.title = d?.fallback ? t('belege.search.fallback_title', { msg: d.fallback }) : '';
     modeHint.classList.toggle('bl-search__hint--warn', !!d?.fallback);
-    dueLink.textContent = st.due ? '‹ Alle Belege' : 'Fällige Ausgaben';
+    dueLink.textContent = st.due ? t('belege.due.back') : t('belege.due.title');
     dueLink.href = st.due ? '#belege' : '#belege?due=1';
     csvBtn.hidden = st.due; colsBtn.hidden = st.due; filterBtn.hidden = st.due; searchBox.hidden = st.due;
   }
@@ -198,21 +200,21 @@ export function render(root, ctx) {
       const all = [...vals.filter((x) => st[facet].includes(x.value)), ...chosen, ...vals.filter((x) => !st[facet].includes(x.value))];
       const open = st.more.has(facet);
       const shown = open ? all : all.slice(0, Math.max(6, st[facet].length));
-      const more = all.length > shown.length || open ? el('button.bl-fmore', { type: 'button' }, open ? 'weniger' : `alle ${all.length}`) : null;
+      const more = all.length > shown.length || open ? el('button.bl-fmore', { type: 'button' }, open ? t('belege.facets.less') : t('belege.facets.all', { n: all.length })) : null;
       more?.addEventListener('click', () => { if (open) st.more.delete(facet); else st.more.add(facet); drawFacets(); });
       return all.length ? sec(FACET_TITLE[facet], ...shown.map((x) => box(facet, x.value, x.label, x.n, `${x.label} (${x.value})`)), more) : null;
     };
     const years = arr(f.year).map((y) => y.value);
     const ysel = (key, label) => {
-      const s = el('select.bl-fyear', { 'aria-label': label }, el('option', { value: '' }, label === 'von' ? 'ab' : 'bis'),
+      const s = el('select.bl-fyear', { 'aria-label': label }, el('option', { value: '' }, key === 'year_from' ? t('belege.facets.year_from_option') : t('belege.facets.year_to')),
         [...years].sort().map((y) => el('option', { value: y, selected: st[key] === y }, y)));
       s.addEventListener('change', () => { st[key] = s.value; st.page = 0; load(); });
       return s;
     };
     const active = ['kind', 'status', 'industry', 'topic', 'region', 'project'].some((k) => st[k].length) || st.year_from || st.year_to || st.used || st.visibility;
     const nAct = ['kind', 'status', 'industry', 'topic', 'region', 'project'].reduce((n, k) => n + st[k].length, 0) + (st.year_from || st.year_to ? 1 : 0) + (st.used ? 1 : 0) + (st.visibility ? 1 : 0);
-    filterBtn.textContent = nAct ? `Filter · ${nAct}` : 'Filter';
-    const reset = active ? el('button.bl-fmore.bl-freset', { type: 'button' }, 'Filter zurücksetzen') : null;
+    filterBtn.textContent = nAct ? t('belege.tools.filter_n', { n: nAct }) : t('belege.tools.filter');
+    const reset = active ? el('button.bl-fmore.bl-freset', { type: 'button' }, t('belege.facets.reset')) : null;
     reset?.addEventListener('click', () => {
       for (const k of ['kind', 'status', 'industry', 'topic', 'region', 'project']) st[k] = [];
       st.year_from = st.year_to = st.used = st.visibility = ''; st.page = 0; load();
@@ -221,12 +223,12 @@ export function render(root, ctx) {
     const used = Object.fromEntries(arr(f.used).map((x) => [x.value, x.n]));
     facets.replaceChildren(...[
       reset,
-      sec('Art', ...arr(f.kind).map((x) => box('kind', x.value, KIND_FACET[x.value] ?? x.value, x.n))),
-      sec('Status', ...arr(f.status).map((x) => box('status', x.value, STATUS[x.value]?.[0] ?? x.value, x.n, STATUS[x.value]?.[2]))),
-      sec('Verwendung', radio('used', '1', 'auf Folien verwendet', used['1'] ?? 0), radio('used', '0', 'nicht verwendet', used['0'] ?? 0)),
-      years.length ? sec('Jahr', el('div.bl-fyears', ysel('year_from', 'von'), el('span', '–'), ysel('year_to', 'bis'))) : null,
+      sec(t('belege.label.kind'), ...arr(f.kind).map((x) => box('kind', x.value, KIND_FACET[x.value] ?? x.value, x.n))),
+      sec(t('belege.label.status'), ...arr(f.status).map((x) => box('status', x.value, STATUS[x.value]?.[0] ?? x.value, x.n, STATUS[x.value]?.[2]))),
+      sec(t('belege.facets.usage'), radio('used', '1', t('belege.facets.used'), used['1'] ?? 0), radio('used', '0', t('belege.facets.unused'), used['0'] ?? 0)),
+      years.length ? sec(t('belege.facets.year'), el('div.bl-fyears', ysel('year_from', t('belege.facets.year_from')), el('span', '–'), ysel('year_to', t('belege.facets.year_to')))) : null,
       tagSec('industry'), tagSec('topic'), tagSec('region'), tagSec('project'),
-      vis?.n ? sec('Sichtbarkeit', radio('visibility', 'internal', 'nur intern', vis.n), radio('visibility', 'public', 'nur öffentlich', arr(f.visibility).find((x) => x.value === 'public')?.n ?? 0)) : null].filter(Boolean));
+      vis?.n ? sec(t('belege.facets.visibility'), radio('visibility', 'internal', t('belege.facets.only_internal'), vis.n), radio('visibility', 'public', t('belege.facets.only_public'), arr(f.visibility).find((x) => x.value === 'public')?.n ?? 0)) : null].filter(Boolean));
   }
 
   // ------------------------------------------------------------ Tabelle
@@ -235,7 +237,7 @@ export function render(root, ctx) {
       case 'kind': return el('td.bl-c-kind', el('span.bl-kind', { class: `bl-kind bl-kind--${it.kind}` }, KIND_LABEL[it.kind] ?? it.kind));
       case 'label': return el('td.bl-c-label', { title: it.label + (it.sub ? ` – ${it.sub}` : '') },
         el('span.bl-label', it.label), it.sub ? el('span.bl-sub', ` · ${it.sub}`) : null,
-        it.visibility === 'internal' ? el('span.bl-int', { title: 'Intern – nur im eigenen Projekt sichtbar' }, 'intern') : null);
+        it.visibility === 'internal' ? el('span.bl-int', { title: t('belege.table.internal_title') }, t('common.visibility.internal')) : null);
       case 'value': return el('td.num.bl-c-value', valueText(it));
       case 'unit': return el('td.bl-c-unit', { title: it.unit ?? '' }, it.unit ?? '');
       case 'period': return el('td.bl-c-period', { title: it.period ?? '' }, it.period ?? it.year ?? '');
@@ -269,14 +271,14 @@ export function render(root, ctx) {
     const table = el('table.bl-table', el('thead', el('tr', ths)), el('tbody', rows));
     const from = d.total ? d.offset + 1 : 0;
     const to = d.offset + items.length;
-    const prev = el('button.btn.btn--small', { type: 'button', disabled: st.page === 0 }, '‹ Zurück');
-    const next = el('button.btn.btn--small', { type: 'button', disabled: to >= d.total }, 'Weiter ›');
+    const prev = el('button.btn.btn--small', { type: 'button', disabled: st.page === 0 }, t('belege.table.prev'));
+    const next = el('button.btn.btn--small', { type: 'button', disabled: to >= d.total }, t('belege.table.next'));
     prev.addEventListener('click', () => { st.page -= 1; load(); tableWrap.scrollTop = 0; });
     next.addEventListener('click', () => { st.page += 1; load(); tableWrap.scrollTop = 0; });
-    const info = el('span.bl-meta', d.total ? `${fmt.int(from)}–${fmt.int(to)} von ${fmt.int(d.total)}${d.capped ? ' (Suche: beste 200)' : ''}` : 'keine Treffer',
-      d.query && d.match === 'any' ? ' · nicht alle Wörter gefunden' : '');
-    const foot = el('div.bl-foot', info, el('span.bl-grow'), el('span.bl-keys', 'J/K wählen · Enter Details · C Zitat kopieren'), prev, next);
-    tableWrap.replaceChildren(items.length ? table : emptyNote(d.query ? 'Keine Belege zu dieser Suche mit diesen Filtern.' : 'Keine Belege mit diesen Filtern.'));
+    const info = el('span.bl-meta', d.total ? `${t('belege.table.range', { from: fmt.int(from), to: fmt.int(to), total: fmt.int(d.total) })}${d.capped ? t('belege.table.capped') : ''}` : t('belege.table.no_hits'),
+      d.query && d.match === 'any' ? t('belege.table.partial_match') : '');
+    const foot = el('div.bl-foot', info, el('span.bl-grow'), el('span.bl-keys', t('belege.table.keys')), prev, next);
+    tableWrap.replaceChildren(items.length ? table : emptyNote(d.query ? t('belege.empty.query') : t('belege.empty.filters')));
     main.querySelector('.bl-foot')?.remove();
     main.append(foot);
   }
@@ -295,7 +297,7 @@ export function render(root, ctx) {
     if (!kind || !id) return;
     const me = ++inspId;
     insp.hidden = false; body.classList.add('bl-body--insp');
-    insp.replaceChildren(el('p.muted.bl-pad', 'Lade …'));
+    insp.replaceChildren(el('p.muted.bl-pad', t('belege.insp.loading')));
     let d;
     try { d = await api(`/api/evidence/${encodeURIComponent(kind)}/${encodeURIComponent(id)}`); } catch (e) {
       if (me === inspId) insp.replaceChildren(el('div.bl-pad', el('div.alert.alert--error', e.message), closeBtn()));
@@ -306,7 +308,7 @@ export function render(root, ctx) {
     if (focus) insp.querySelector('.bl-insp__close')?.focus({ preventScroll: true });
   }
   function closeBtn() {
-    const b = el('button.btn.btn--ghost.btn--small.bl-insp__close', { type: 'button', 'aria-label': 'Details schliessen', title: 'Schliessen (Esc)' }, '✕');
+    const b = el('button.btn.btn--ghost.btn--small.bl-insp__close', { type: 'button', 'aria-label': t('belege.insp.close_aria'), title: t('belege.insp.close_title') }, '✕');
     b.addEventListener('click', closeInspector);
     return b;
   }
@@ -319,13 +321,13 @@ export function render(root, ctx) {
     const pub = doc.publisher?.name ?? '';
     const vt = valueText(d);
     const row = (k, v) => (v === null || v === undefined || v === '' ? null : [el('dt', k), el('dd', v)]);
-    const copyBtn = el('button.btn.btn--primary.btn--small', { type: 'button', title: `Kopiert die Aussage mit Quellenangabe:\n${d.copy_text}` }, 'Zitat kopieren');
-    copyBtn.addEventListener('click', async () => ctx.toast(await copyText(d.copy_text) ? 'Kopiert – mit Quellenangabe.' : 'Kopieren nicht möglich.'));
-    const citeBtn = el('button.btn.btn--small', { type: 'button', title: d.citation }, 'Zitierzeile');
-    citeBtn.addEventListener('click', async () => ctx.toast(await copyText(d.citation) ? 'Zitierzeile kopiert.' : 'Kopieren nicht möglich.'));
-    const refBtn = el('button.btn.btn--small', { type: 'button', title: `Für mck.page(…, fundus=['${d.ref}'])` }, d.ref);
-    refBtn.addEventListener('click', async () => ctx.toast(await copyText(d.ref) ? `${d.ref} kopiert.` : 'Kopieren nicht möglich.'));
-    const open = doc.url ? el('a.btn.btn--small', { href: doc.url, target: '_blank', rel: 'noopener noreferrer' }, 'Quelle öffnen ↗') : el('button.btn.btn--small', { type: 'button', disabled: true, title: 'Keine URL hinterlegt' }, 'Quelle öffnen');
+    const copyBtn = el('button.btn.btn--primary.btn--small', { type: 'button', title: t('belege.insp.copy_title', { text: d.copy_text }) }, t('belege.insp.copy_quote'));
+    copyBtn.addEventListener('click', async () => ctx.toast(await copyText(d.copy_text) ? t('belege.toast.copied') : t('belege.toast.copy_failed')));
+    const citeBtn = el('button.btn.btn--small', { type: 'button', title: d.citation }, t('belege.insp.citation'));
+    citeBtn.addEventListener('click', async () => ctx.toast(await copyText(d.citation) ? t('belege.toast.citation_copied') : t('belege.toast.copy_failed')));
+    const refBtn = el('button.btn.btn--small', { type: 'button', title: t('belege.insp.ref_title', { ref: d.ref }) }, d.ref);
+    refBtn.addEventListener('click', async () => ctx.toast(await copyText(d.ref) ? t('belege.toast.ref_copied', { ref: d.ref }) : t('belege.toast.copy_failed')));
+    const open = doc.url ? el('a.btn.btn--small', { href: doc.url, target: '_blank', rel: 'noopener noreferrer' }, t('belege.insp.open_source_ext')) : el('button.btn.btn--small', { type: 'button', disabled: true, title: t('belege.insp.no_url') }, t('belege.insp.open_source'));
     const tags = d.tags ?? {};
     const tagLine = ['industry', 'topic', 'region', 'project'].flatMap((f) => arr(tags[f]).map((v) => el('span.bl-tag', { title: FACET_TITLE[f] }, v)));
     const checks = arr(d.checks);
@@ -341,67 +343,68 @@ export function render(root, ctx) {
     const quoteCtx = d.quote_context || d.original || d.context;
     return el('div.bl-insp__in',
       el('div.bl-insp__top', el('span.bl-kind', { class: `bl-kind bl-kind--${d.kind}` }, KIND_LABEL[d.kind] ?? d.kind),
-        el('span.bl-meta', d.ref), d.visibility === 'internal' ? badge('intern', 'warning') : null, el('span.bl-grow'), closeBtn()),
+        el('span.bl-meta', d.ref), d.visibility === 'internal' ? badge(t('common.visibility.internal'), 'warning') : null, el('span.bl-grow'), closeBtn()),
       el('h2.bl-insp__title', label),
       vt ? el('div.bl-insp__value', vt, d.unit ? el('span.bl-insp__unit', ` ${d.unit}`) : null) : null,
-      quoteCtx ? el('blockquote.bl-quote', `„${quoteCtx}“`) : null,
+      quoteCtx ? el('blockquote.bl-quote', t('belege.insp.quote', { text: quoteCtx })) : null,
       el('div.bl-insp__btns', copyBtn, citeBtn, open, refBtn),
       el('dl.bl-dl',
-        row('Status', el('span', statusMark(d.status_class), checks.length ? el('span.bl-sub', ` · ${checks.length} ${checks.length === 1 ? 'Prüfung' : 'Prüfungen'}`) : null)),
-        row(d.kind === 'forecast' ? 'Zieljahr' : 'Periode', d.period ?? d.target_period ?? d.said_on ?? d.year ?? d.date),
-        row('Region', d.geo ?? d.region ?? d.country),
-        row('Kategorie', d.category),
-        row('Sprecher', d.kind === 'quote' ? [d.speaker, d.role, d.organisation].filter(Boolean).join(', ') : null),
-        row('Organisation', d.kind === 'practice' ? d.organisation : null),
-        row('Prognose von', d.forecaster),
-        row('Design', d.design), row('n', d.n != null ? fmt.int(d.n) : null),
-        row('Wirkung', d.effect), row('Ergebnis', d.result), row('Bedeutung', d.implication),
-        row('Beschreibung', d.kind === 'fact' ? d.what : null),
-        row('Fundstelle', d.locator),
-        row('Quelle', doc.title ? el('span', doc.url ? el('a', { href: doc.url, target: '_blank', rel: 'noopener noreferrer' }, doc.title) : doc.title,
-          el('span.bl-sub', [pub, doc.published].filter(Boolean).length ? ` · ${[pub, doc.published].filter(Boolean).join(' · ')}` : '')) : el('span.muted', 'ohne Quelle')),
-        row('Reihe', d.series_id ? el('span.bl-mono', d.series_id) : null),
-        row('Notiz', d.notes),
-        row('Tags', tagLine.length ? el('span.bl-tags', tagLine) : null),
-        row('Erfasst', d.created_at ? `${fmt.dateTime(d.created_at.replace(' ', 'T') + 'Z')}${arr(d.history).find((h) => h.action === 'insert')?.actor ? ` · ${arr(d.history).find((h) => h.action === 'insert').actor}` : ''}` : null),
-        row('Zuletzt', arr(d.history)[0] && arr(d.history)[0].action !== 'insert' ? `${arr(d.history)[0].action} · ${arr(d.history)[0].actor ?? ''} · ${fmt.date(arr(d.history)[0].ts?.replace(' ', 'T'))}` : null)),
-      checks.length ? el('section.bl-isec', el('h3', 'Unabhängige Prüfungen'), el('ul.bl-checks', checks.map((c) => el('li',
-        el('span', { class: `bl-verdict bl-verdict--${c.verdict}` }, { ok: 'bestätigt', doubt: 'Zweifel', wrong: 'falsch' }[c.verdict] ?? c.verdict),
-        ` ${c.reviewer || (c.reviewer_kind === 'ai' ? 'KI' : 'Person')} · ${fmt.date(c.created_at?.replace(' ', 'T'))}`,
+        row(t('belege.label.status'), el('span', statusMark(d.status_class), checks.length ? el('span.bl-sub', ` · ${t('belege.insp.checks', { n: checks.length, count: checks.length })}`) : null)),
+        row(d.kind === 'forecast' ? t('belege.insp.target_year') : t('belege.label.period'), d.period ?? d.target_period ?? d.said_on ?? d.year ?? d.date),
+        row(t('belege.label.region'), d.geo ?? d.region ?? d.country),
+        row(t('belege.insp.category'), d.category),
+        row(t('belege.insp.speaker'), d.kind === 'quote' ? [d.speaker, d.role, d.organisation].filter(Boolean).join(', ') : null),
+        row(t('belege.insp.organisation'), d.kind === 'practice' ? d.organisation : null),
+        row(t('belege.insp.forecaster'), d.forecaster),
+        row(t('belege.insp.design'), d.design), row('n', d.n != null ? fmt.int(d.n) : null),
+        row(t('belege.insp.effect'), d.effect), row(t('belege.insp.result'), d.result), row(t('belege.insp.implication'), d.implication),
+        row(t('belege.insp.description'), d.kind === 'fact' ? d.what : null),
+        row(t('belege.insp.locator'), d.locator),
+        row(t('belege.insp.source'), doc.title ? el('span', doc.url ? el('a', { href: doc.url, target: '_blank', rel: 'noopener noreferrer' }, doc.title) : doc.title,
+          el('span.bl-sub', [pub, doc.published].filter(Boolean).length ? ` · ${[pub, doc.published].filter(Boolean).join(' · ')}` : '')) : el('span.muted', t('belege.insp.no_source'))),
+        row(t('belege.label.series'), d.series_id ? el('span.bl-mono', d.series_id) : null),
+        row(t('belege.label.note'), d.notes),
+        row(t('belege.insp.tags'), tagLine.length ? el('span.bl-tags', tagLine) : null),
+        row(t('belege.insp.created'), d.created_at ? `${fmt.dateTime(d.created_at.replace(' ', 'T') + 'Z')}${arr(d.history).find((h) => h.action === 'insert')?.actor ? ` · ${arr(d.history).find((h) => h.action === 'insert').actor}` : ''}` : null),
+        row(t('belege.insp.last_change'), arr(d.history)[0] && arr(d.history)[0].action !== 'insert' ? `${arr(d.history)[0].action} · ${arr(d.history)[0].actor ?? ''} · ${fmt.date(arr(d.history)[0].ts?.replace(' ', 'T'))}` : null)),
+      checks.length ? el('section.bl-isec', el('h3', t('belege.insp.checks_title')), el('ul.bl-checks', checks.map((c) => el('li',
+        el('span', { class: `bl-verdict bl-verdict--${c.verdict}` }, { ok: t('common.stage.confirmed'), doubt: t('belege.verdict.doubt'), wrong: t('belege.verdict.wrong') }[c.verdict] ?? c.verdict),
+        ` ${c.reviewer || (c.reviewer_kind === 'ai' ? t('belege.insp.reviewer_ai') : t('belege.insp.reviewer_person'))} · ${fmt.date(c.created_at?.replace(' ', 'T'))}`,
         c.note ? el('div.bl-sub', c.note) : null)))) : null,
-      el('section.bl-isec', el('h3', `Auf Folien${d.slides_total ? ` (${fmt.int(d.slides_total)})` : ''}`),
-        slideList.length ? el('div.bl-slides', slideList) : el('p.muted.small', 'Auf keiner Folie verwendet.')),
-      el('p.bl-cite', el('span.bl-sub', 'Zitierzeile: '), d.citation));
+      el('section.bl-isec', el('h3', `${t('belege.insp.on_slides')}${d.slides_total ? ` (${fmt.int(d.slides_total)})` : ''}`),
+        slideList.length ? el('div.bl-slides', slideList) : el('p.muted.small', t('belege.insp.no_slides'))),
+      el('p.bl-cite', el('span.bl-sub', t('belege.insp.citation_label')), d.citation));
   }
 
   // ------------------------------------------------------------ Fällige Ausgaben (#belege?due=1)
   async function loadDue() {
     drawHead();
-    facets.replaceChildren(el('section.bl-fsec', el('h3.bl-fsec__t', 'Fällige Ausgaben'),
-      el('p.small.muted', 'Reihen, deren nächste Ausgabe erschienen sein sollte, nie geprüfte und lange nicht geprüfte Reihen. Neue Werte trägt eine Session mit fundus_add (series_id) ein; danach fundus_update_targets(action=„mark_checked“).')));
+    facets.replaceChildren(el('section.bl-fsec', el('h3.bl-fsec__t', t('belege.due.title')),
+      el('p.small.muted', t('belege.due.intro'))));
     insp.hidden = true; body.classList.remove('bl-body--insp');
-    tableWrap.replaceChildren(el('p.muted.bl-pad', 'Lade …'));
+    tableWrap.replaceChildren(el('p.muted.bl-pad', t('belege.insp.loading')));
     main.querySelector('.bl-foot')?.remove();
     let d;
     try { d = await api('/api/evidence?due=1'); } catch (e) { tableWrap.replaceChildren(el('div.alert.alert--error', e.message)); return; }
     if (!alive) return;
-    ctx.setStatus('ok', 'verbunden');
-    meta.textContent = `${fmt.int(d.total)} Reihen${d.datasets_total ? ` · ${fmt.int(d.datasets_total)} Datensätze` : ''} mit fälliger Ausgabe`;
-    const REASON = { overdue: ['überfällig', 'decide'], never_checked: ['nie geprüft', 'un'], stale_check: ['lange nicht geprüft', 'open'] };
-    const rows = arr(d.targets).map((t) => el('tr.bl-row',
-      el('td.bl-c-label', { title: `${t.name}\n${t.update_hint ?? ''}` }, el('span.bl-label', t.name), el('span.bl-sub', ` · ${t.id}`)),
-      el('td.bl-c-source', t.publisher ?? ''), el('td', t.frequency ?? ''), el('td', t.last_period ?? ''), el('td', t.next_expected ?? ''),
-      el('td', t.last_checked ? fmt.date(t.last_checked) : '–'),
-      el('td', el('span.bl-st', { class: `bl-st bl-st--${REASON[t.reason]?.[1] ?? 'un'}` }, el('span.bl-st__dot'), el('span', REASON[t.reason]?.[0] ?? t.reason)))));
-    const DREASON = { overdue: 'überfällig', inputs_updated: 'Eingangsdaten neu', stale_check: 'lange nicht geprüft', never_checked: 'nie geprüft' };
+    ctx.setStatus('ok', t('common.conn.connected'));
+    meta.textContent = t('belege.due.meta', { series: t('belege.due.n_series', { n: fmt.int(d.total), count: d.total }),
+      datasets: d.datasets_total ? t('belege.due.n_datasets', { n: fmt.int(d.datasets_total), count: d.datasets_total }) : '' });
+    const REASON = { overdue: [t('belege.due.overdue'), 'decide'], never_checked: [t('belege.due.never_checked'), 'un'], stale_check: [t('belege.due.stale_check'), 'open'] };
+    const rows = arr(d.targets).map((tg) => el('tr.bl-row',
+      el('td.bl-c-label', { title: `${tg.name}\n${tg.update_hint ?? ''}` }, el('span.bl-label', tg.name), el('span.bl-sub', ` · ${tg.id}`)),
+      el('td.bl-c-source', tg.publisher ?? ''), el('td', tg.frequency ?? ''), el('td', tg.last_period ?? ''), el('td', tg.next_expected ?? ''),
+      el('td', tg.last_checked ? fmt.date(tg.last_checked) : '–'),
+      el('td', el('span.bl-st', { class: `bl-st bl-st--${REASON[tg.reason]?.[1] ?? 'un'}` }, el('span.bl-st__dot'), el('span', REASON[tg.reason]?.[0] ?? tg.reason)))));
+    const DREASON = { overdue: t('belege.due.overdue'), inputs_updated: t('belege.due.inputs_updated'), stale_check: t('belege.due.stale_check'), never_checked: t('belege.due.never_checked') };
     const ds = arr(d.datasets).map((x) => el('tr.bl-row',
       el('td.bl-c-label', { title: x.update_hint ?? '' }, el('a', { href: `#daten?d=${String(x.ref).split(':')[1]}` }, x.title ?? x.ref), el('span.bl-sub', ` · ${x.ref}`)),
-      el('td.bl-c-source', x.publisher ?? ''), el('td', x.frequency ?? ''), el('td', x.version ? `Fassung ${x.version}` : ''),
+      el('td.bl-c-source', x.publisher ?? ''), el('td', x.frequency ?? ''), el('td', x.version ? t('belege.due.version', { v: x.version }) : ''),
       el('td', x.next_expected ?? ''), el('td', x.last_checked ? fmt.date(x.last_checked) : '–'),
       el('td', el('span.bl-st.bl-st--open', el('span.bl-st__dot'), el('span', DREASON[x.reason] ?? x.reason)))));
-    const thead = el('thead', el('tr', ['Reihe', 'Herausgeber', 'Rhythmus', 'letzte Periode', 'erwartet', 'zuletzt geprüft', 'Grund'].map((h) => el('th', h))));
+    const thead = el('thead', el('tr', [t('belege.label.series'), t('belege.due.publisher'), t('belege.due.frequency'), t('belege.due.last_period'), t('belege.due.expected'), t('belege.due.last_checked'), t('belege.due.reason')].map((h) => el('th', h))));
     tableWrap.replaceChildren(el('table.bl-table.bl-table--due', thead, el('tbody', rows,
-      ds.length ? el('tr.bl-grouprow', el('td', { colspan: '7' }, `Datensätze mit fälligem Update (${fmt.int(d.datasets_total)})`)) : null, ds)));
+      ds.length ? el('tr.bl-grouprow', el('td', { colspan: '7' }, t('belege.due.datasets_group', { n: fmt.int(d.datasets_total) }))) : null, ds)));
   }
 
   // ------------------------------------------------------------ Tasten

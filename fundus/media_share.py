@@ -32,7 +32,9 @@ import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 
+from fundus import i18n
 from fundus import photos as ph
+from fundus.i18n import UserError, UserLookupError, UserPermissionError
 from fundus.store import Store
 
 FORMAT = "fundus-media"
@@ -47,9 +49,8 @@ META_FIELDS = ("title", "note", "caption_de", "caption_en", "alt_de", "alt_en", 
 RIGHT_FIELDS = ("consent", "usage", "faces", "audio")
 DERIVED = ("thumb.jpg", "view.jpg", "slide.jpg")
 MEMBER = re.compile(r"media/([0-9a-f]{64})\.(thumb\.jpg|view\.jpg|slide\.jpg|sheet\.jpg|video\.mp4|orig\.[a-z0-9]{2,5})")
-RESTRICT_LABELS = {"usage_internal": "nur intern verwendbar", "usage_teaching": "nur für die Lehre freigegeben",
-                   "people_no_consent": "erkennbare Personen ohne Einwilligung", "consent_unknown": "Einwilligung unbekannt",
-                   "speech_no_consent": "Ton mit Sprache ohne Einwilligung", "received": "selbst erhalten – Rechte des Absenders"}
+RESTRICT_LABELS = {r: i18n.lazy(f"media_share.restrict.{r}") for r in ("usage_internal", "usage_teaching", "people_no_consent",
+                                                                       "consent_unknown", "speech_no_consent", "received")}
 
 
 def _now() -> str:
@@ -72,7 +73,7 @@ def folder_gid(store: Store, gid: int) -> str:
     """World-unique id of an own folder (uuid4, assigned on first share)."""
     r = store.db.execute("SELECT share_gid FROM photo_group WHERE id = ?", (int(gid),)).fetchone()
     if r is None:
-        raise LookupError(f"folder {gid} not found")
+        raise UserLookupError("media_share.folder_not_found", gid=gid)
     if r[0]:
         return r[0]
     store.db.execute("UPDATE photo_group SET share_gid = ? WHERE id = ? AND share_gid IS NULL", (str(uuid.uuid4()), int(gid)))
@@ -83,9 +84,9 @@ def folder_gid(store: Store, gid: int) -> str:
 def _shareable_folder(store: Store, gid: int):
     g = ph._group(store, gid)
     if g["kind"] != "album":
-        raise ValueError("Nur Ordner lassen sich teilen (keine Erhebungen).")
+        raise UserError("media_share.folders_only")
     if g["received_from"]:
-        raise PermissionError(f"„{g['title']}“ kommt von {g['received_from']} – erhaltene Ordner lassen sich nicht weiterteilen.")
+        raise UserPermissionError("media_share.received_no_reshare", title=g['title'], sender=g['received_from'])
     return g
 
 
@@ -125,7 +126,7 @@ def members(store: Store, root: int, purpose: str = "internal") -> dict:
     """What the share of this folder holds now: {folders, items: {sha: entry}, excluded: n (not cleared for the purpose),
     refused: n (consent 'no' – never shared)}."""
     if purpose not in PURPOSES:
-        raise ValueError(f"purpose in {PURPOSES}")
+        raise UserError("media_share.purpose", purposes=PURPOSES)
     folders = _folders(store, root)
     gid_of = {f["id"]: f["gid"] for f in folders}
     ids = list(gid_of)
@@ -178,7 +179,7 @@ def check(store: Store, folder, purpose: str = "internal") -> dict:
         if rs:
             p = e["_row"]
             restricted.append({"ref": ph.ref_of(p), "title": p["title"] or p["caption_de"] or p["orig_name"], "reasons": rs,
-                               "labels": [RESTRICT_LABELS[r] for r in rs], "thumb_url": ph.url(p["sha"], "thumb")})
+                               "labels": [str(RESTRICT_LABELS[r]) for r in rs], "thumb_url": ph.url(p["sha"], "thumb")})
     size = sum(_files_size(store, e) for e in m["items"].values())
     return {"folder": {"id": g["id"], "title": g["title"], "path": " / ".join(x["title"] for x in ph.folder_path(store, gid))},
             "purpose": purpose, "count": len(m["items"]), "folders": len(m["folders"]), "bytes": size,
@@ -209,7 +210,7 @@ def _files_size(store: Store, e: dict) -> int:
 def _share_row(store: Store, sid: int):
     r = store.db.execute("SELECT * FROM media_share WHERE id = ?", (int(sid),)).fetchone()
     if r is None:
-        raise LookupError(f"share {sid} not found")
+        raise UserLookupError("media_share.share_not_found", sid=sid)
     return r
 
 
@@ -249,10 +250,10 @@ def create(store: Store, folder, recipients: list[str], purpose: str = "internal
     (otherwise returns needs_confirmation with the check). A second share of the same folder and purpose adds the
     recipients to the existing one. Sending happens in sync()."""
     if purpose not in PURPOSES:
-        raise ValueError(f"purpose in {PURPOSES}")
+        raise UserError("media_share.purpose", purposes=PURPOSES)
     emails = list(dict.fromkeys(str(e).strip().lower() for e in recipients or [] if str(e).strip()))
     if not emails:
-        raise ValueError("Empfänger fehlen")
+        raise UserError("media_share.recipients_missing")
     rep = check(store, folder, purpose)
     if rep["restricted_count"] and not confirm_rights:
         return {"needs_confirmation": True, **rep}
@@ -370,7 +371,7 @@ def sync(store: Store, sid: int, send=None, progress=None) -> dict:
     send = send or (lambda path, man, rec, prog=None: _cloud_send(store, path, man, rec, prog))
     r = _share_row(store, sid)
     if r["state"] != "active":
-        raise ValueError("Diese Freigabe ist beendet.")
+        raise UserError("media_share.share_ended")
     rec = json.loads(r["recipients"] or "[]")
     pl = plan(store, sid)
     res = {"share": r["id"], "new": len(pl["new"]), "changed": len(pl["changed"]), "removed": len(pl["removed"]),
@@ -427,11 +428,11 @@ def read_manifest(z: zipfile.ZipFile) -> dict:
     try:
         man = json.loads(z.read("manifest.json").decode("utf-8"))
     except KeyError:
-        raise ValueError("not a Fundus media package: manifest.json missing")
+        raise UserError("media_share.no_manifest")
     if man.get("format") != FORMAT:
-        raise ValueError("not a Fundus media package (format)")
+        raise UserError("media_share.bad_format")
     if int(man.get("format_version") or 0) > FORMAT_VERSION:
-        raise ValueError(f"media package format {man.get('format_version')} is newer than this Fundus – update Fundus")
+        raise UserError("media_share.format_newer", version=man.get('format_version'))
     return man
 
 
@@ -504,11 +505,11 @@ def receive(store: Store, path, sender: str | None = None, sender_fingerprint: s
         names = set(z.namelist())
         bad = [n for n in names if n != "manifest.json" and not MEMBER.fullmatch(n)]
         if bad:
-            raise ValueError(f"media package holds unexpected entries: {', '.join(sorted(bad)[:5])}")
+            raise UserError("media_share.unexpected_entries", entries=', '.join(sorted(bad)[:5]))
         sender = sender or (man.get("sender") or {}).get("name") or "unbekannt"
         share = man.get("share") or {}
         if not share.get("gid"):
-            raise ValueError("media package without share id")
+            raise UserError("media_share.no_share_id")
         for n in names:                             # an original must match its hash
             m = MEMBER.fullmatch(n)
             if m and m.group(2).startswith("orig."):
@@ -517,7 +518,7 @@ def receive(store: Store, path, sender: str | None = None, sender_fingerprint: s
                     for chunk in iter(lambda: f.read(1 << 22), b""):
                         h.update(chunk)
                 if h.hexdigest() != m.group(1):
-                    raise ValueError(f"media package damaged: {n} does not match its hash")
+                    raise UserError("media_share.damaged", name=n)
         rs = store.db.execute("SELECT * FROM media_received_share WHERE sender = ? AND share_gid = ?", (sender, share["gid"])).fetchone()
         res = {"sender": sender, "fingerprint": sender_fingerprint, "confirmed": bool(confirmed), "title": share.get("title"),
                "new": 0, "existing": 0,
@@ -535,7 +536,7 @@ def receive(store: Store, path, sender: str | None = None, sender_fingerprint: s
                 fmap[f["gid"]] = _received_folder(store, sender, f, parent, root_title, now)
             root = fmap.get(share["gid"])
             if root is None:
-                raise ValueError("media package without its root folder")
+                raise UserError("media_share.no_root")
             if rs is None:
                 rid = store.db.execute("INSERT INTO media_received_share(sender, share_gid, group_id, title, purpose, last_at, packages) "
                                        "VALUES (?,?,?,?,?,?,1)", (sender, share["gid"], root, share.get("title"), share.get("purpose"),

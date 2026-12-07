@@ -1,16 +1,20 @@
 /**
- * Zustände: überall gleich (Farbe + Form + Wort). Blau ist nie Zustand.
+ * Zustände: überall gleich (Farbe + Form + Wort). Blau ist nie Zustand. Wörter aus state.* (lib/i18n.js).
  */
+// i18n: done
+import { t } from './i18n.js';
+
+const st = (id, rank, symbol) => ({ word: t(`state.word.${id}`), alt: t(`state.alt.${id}`), rank, symbol });
 export const STATES = {
-  ok:      { word: 'läuft',           alt: 'aktuell',  rank: 0, symbol: 'sym-ok' },
-  warn:    { word: 'Achtung',         alt: 'Achtung',  rank: 2, symbol: 'sym-warn' },
-  crit:    { word: 'Kritisch',        alt: 'Kritisch', rank: 3, symbol: 'sym-crit' },
-  off:     { word: 'Absichtlich aus', alt: 'aus',      rank: 0, symbol: 'sym-off' },
-  unknown: { word: 'Keine Daten',     alt: 'unbekannt',rank: 1, symbol: 'sym-unknown' },
+  ok:      st('ok', 0, 'sym-ok'),
+  warn:    st('warn', 2, 'sym-warn'),
+  crit:    st('crit', 3, 'sym-crit'),
+  off:     st('off', 0, 'sym-off'),
+  unknown: st('unknown', 1, 'sym-unknown'),
 };
 export const STATE_ORDER = ['crit', 'warn', 'unknown', 'ok', 'off'];
 export const SEVERITY = { crit: 3, high: 2, med: 1, low: 0 };
-export const SEVERITY_WORD = { crit: 'Kritisch', high: 'Hoch', med: 'Mittel', low: 'Niedrig' };
+export const SEVERITY_WORD = Object.fromEntries(['crit', 'high', 'med', 'low'].map((k) => [k, t(`state.severity.${k}`)]));
 export const SEVERITY_STATE = { crit: 'crit', high: 'crit', med: 'warn', low: 'warn' };
 
 /** Normalisiert unbekannte oder fehlende Zustände auf "unknown". */
@@ -56,4 +60,4 @@ export function behindState(behind, security) {
   if (behind === 'minor') return 'warn';
   return 'warn'; // patch
 }
-export const BEHIND_WORD = { none: 'aktuell', patch: 'Patch', minor: 'Minor', major: 'Major', unknown: 'unbekannt' };
+export const BEHIND_WORD = Object.fromEntries(['none', 'patch', 'minor', 'major', 'unknown'].map((k) => [k, t(`state.behind.${k}`)]));

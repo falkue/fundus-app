@@ -1,0 +1,687 @@
+[
+ {
+  "de": "Folie / Folien",
+  "en": "slide / slides",
+  "note": "Bereich „Folien“ = Slides",
+  "avoid": []
+ },
+ {
+  "de": "Foliensatz",
+  "en": "slide set",
+  "note": "nicht „deck“, nicht „presentation“",
+  "avoid": [
+   "presentation",
+   "presentations"
+  ],
+  "match": "foliens(atz|ätze|atzes)"
+ },
+ {
+  "de": "Deck",
+  "en": "deck",
+  "note": "geordnete Auswahl aus einem Satz",
+  "avoid": []
+ },
+ {
+  "de": "Projekt",
+  "en": "project",
+  "note": "",
+  "avoid": []
+ },
+ {
+  "de": "Grafik / Chart",
+  "en": "chart",
+  "note": "",
+  "avoid": []
+ },
+ {
+  "de": "Version (einer Folie)",
+  "en": "version",
+  "note": "",
+  "avoid": []
+ },
+ {
+  "de": "Fassung (Datensatz, Text mit Fassungen)",
+  "en": "version; „Text mit Fassungen“ = versioned text; „gültige Fassung“ = version in force",
+  "note": "",
+  "avoid": []
+ },
+ {
+  "de": "Ausgabe (neue Ausgabe einer Reihe)",
+  "en": "edition",
+  "note": "nicht „output“",
+  "avoid": [
+   "output"
+  ],
+  "match": "neue ausgabe|ausgaben\\b"
+ },
+ {
+  "de": "Reihe / Zeitreihe",
+  "en": "series / time series",
+  "note": "",
+  "avoid": []
+ },
+ {
+  "de": "Beleg / Belege (Bereich)",
+  "en": "evidence item / Evidence",
+  "note": "nicht „proof“, nicht „receipt“",
+  "avoid": [
+   "proof",
+   "proofs",
+   "receipt",
+   "receipts"
+  ],
+  "match": "beleg"
+ },
+ {
+  "de": "Datenpunkt",
+  "en": "data point",
+  "note": "",
+  "avoid": []
+ },
+ {
+  "de": "Beobachtung",
+  "en": "observation",
+  "note": "",
+  "avoid": []
+ },
+ {
+  "de": "Prognose",
+  "en": "forecast",
+  "note": "",
+  "avoid": [
+   "prognosis"
+  ],
+  "match": "prognose"
+ },
+ {
+  "de": "Quelle / Quellenzeile",
+  "en": "source / source line",
+  "note": "",
+  "avoid": []
+ },
+ {
+  "de": "Herausgeber",
+  "en": "publisher",
+  "note": "",
+  "avoid": [
+   "editor"
+  ],
+  "match": "herausgeber"
+ },
+ {
+  "de": "Prüfung",
+  "en": "review",
+  "note": "nicht „test“, „exam“, „audit“ (Review-App: Review)",
+  "avoid": [
+   "test",
+   "tests",
+   "exam",
+   "exams",
+   "audit",
+   "audits",
+   "examination"
+  ],
+  "match": "prüfung"
+ },
+ {
+  "de": "Prüfstand",
+  "en": "verification stage",
+  "note": "",
+  "avoid": []
+ },
+ {
+  "de": "ungeprüft / geprüft / bestätigt",
+  "en": "unchecked / checked / confirmed",
+  "note": "",
+  "avoid": []
+ },
+ {
+  "de": "seit Prüfung geändert",
+  "en": "changed since review",
+  "note": "",
+  "avoid": []
+ },
+ {
+  "de": "verifiziert",
+  "en": "verified",
+  "note": "",
+  "avoid": []
+ },
+ {
+  "de": "offen / in Arbeit",
+  "en": "open / in progress",
+  "note": "",
+  "avoid": []
+ },
+ {
+  "de": "eingearbeitet / beantwortet / zurückgewiesen",
+  "en": "incorporated / answered / declined",
+  "note": "wie Review-App",
+  "avoid": [
+   "rejected"
+  ],
+  "match": "zurückgewiesen"
+ },
+ {
+  "de": "in Klärung",
+  "en": "under discussion",
+  "note": "wie Review-App",
+  "avoid": []
+ },
+ {
+  "de": "Entscheidung (Falk entscheidet)",
+  "en": "decision / needs your decision",
+  "note": "",
+  "avoid": []
+ },
+ {
+  "de": "Vorschlag (der Session)",
+  "en": "proposal",
+  "note": "",
+  "avoid": []
+ },
+ {
+  "de": "Vorgabe",
+  "en": "instruction",
+  "note": "nicht „default“",
+  "avoid": [
+   "default"
+  ],
+  "match": "vorgabe"
+ },
+ {
+  "de": "Übernehmen",
+  "en": "accept",
+  "note": "",
+  "avoid": []
+ },
+ {
+  "de": "Punkt (Feedback)",
+  "en": "item",
+  "note": "nicht „point“",
+  "avoid": [
+   "point",
+   "points"
+  ],
+  "match": "\\bpunkte?\\b"
+ },
+ {
+  "de": "Eingang",
+  "en": "inbox",
+  "note": "",
+  "avoid": []
+ },
+ {
+  "de": "Selbst-Review",
+  "en": "self-review",
+  "note": "",
+  "avoid": []
+ },
+ {
+  "de": "Urteil: Passt / Überarbeiten / Streichen",
+  "en": "verdict: Keep / Revise / Cut",
+  "note": "Tasten 1/2/3 bleiben",
+  "avoid": []
+ },
+ {
+  "de": "Gewicht",
+  "en": "weight",
+  "note": "",
+  "avoid": []
+ },
+ {
+  "de": "Notiz / Markierung",
+  "en": "note / mark",
+  "note": "",
+  "avoid": []
+ },
+ {
+  "de": "durchgesehen",
+  "en": "reviewed",
+  "note": "wie Review-App",
+  "avoid": []
+ },
+ {
+  "de": "Sperre / gesperrt / entsperren",
+  "en": "lock / locked / unlock",
+  "note": "",
+  "avoid": []
+ },
+ {
+  "de": "einchecken / auschecken",
+  "en": "check in / check out",
+  "note": "",
+  "avoid": []
+ },
+ {
+  "de": "Archiv / archivieren",
+  "en": "archive / archive",
+  "note": "",
+  "avoid": []
+ },
+ {
+  "de": "Papierkorb / in den Papierkorb / wiederherstellen / endgültig löschen",
+  "en": "trash / move to trash / restore / delete permanently",
+  "note": "nicht „bin“, nicht „recycle“",
+  "avoid": [
+   "bin",
+   "recycle",
+   "recycle bin"
+  ],
+  "match": "papierkorb"
+ },
+ {
+  "de": "Lebenszyklus",
+  "en": "lifecycle",
+  "note": "",
+  "avoid": []
+ },
+ {
+  "de": "Mediathek",
+  "en": "media library",
+  "note": "",
+  "avoid": []
+ },
+ {
+  "de": "Einwilligung",
+  "en": "consent",
+  "note": "",
+  "avoid": []
+ },
+ {
+  "de": "Verwendung: Veröffentlichung / Lehre / intern",
+  "en": "usage: publication / teaching / internal",
+  "note": "Serverwerte bleiben",
+  "avoid": []
+ },
+ {
+  "de": "Sichtbarkeit: intern / öffentlich",
+  "en": "visibility: internal / public",
+  "note": "",
+  "avoid": []
+ },
+ {
+  "de": "Datensatz",
+  "en": "dataset",
+  "note": "",
+  "avoid": [
+   "data set",
+   "record"
+  ],
+  "match": "datensatz|datensätze"
+ },
+ {
+  "de": "Spalte / Zeile",
+  "en": "column / row",
+  "note": "",
+  "avoid": []
+ },
+ {
+  "de": "Codebuch",
+  "en": "codebook",
+  "note": "",
+  "avoid": []
+ },
+ {
+  "de": "Herkunft (Reiter)",
+  "en": "lineage",
+  "note": "",
+  "avoid": []
+ },
+ {
+  "de": "Prüfsumme",
+  "en": "checksum",
+  "note": "",
+  "avoid": []
+ },
+ {
+  "de": "Referenzdatensatz",
+  "en": "reference dataset",
+  "note": "",
+  "avoid": []
+ },
+ {
+  "de": "ruhend",
+  "en": "dormant",
+  "note": "",
+  "avoid": []
+ },
+ {
+  "de": "Katalog / Abdeckung",
+  "en": "catalogue / coverage",
+  "note": "britisch",
+  "avoid": [
+   "catalog"
+  ],
+  "match": "katalog"
+ },
+ {
+  "de": "Datenqualität",
+  "en": "data quality",
+  "note": "",
+  "avoid": []
+ },
+ {
+  "de": "Forschung / Forschungsregister",
+  "en": "research / research registry",
+  "note": "",
+  "avoid": []
+ },
+ {
+  "de": "Hypothese / Präregistrierung / Abweichung",
+  "en": "hypothesis / pre-registration / deviation",
+  "note": "",
+  "avoid": [
+   "preregistration"
+  ],
+  "match": "präregistrier"
+ },
+ {
+  "de": "Ergebnis / Interpretation / Befund (Finding)",
+  "en": "result / interpretation / finding",
+  "note": "",
+  "avoid": []
+ },
+ {
+  "de": "Serie (Forschung) / Theoriekarte",
+  "en": "series / theory card",
+  "note": "",
+  "avoid": []
+ },
+ {
+  "de": "Foliensuche / gespeicherte Suche",
+  "en": "slide search / saved search",
+  "note": "",
+  "avoid": []
+ },
+ {
+  "de": "Favorit",
+  "en": "favourite",
+  "note": "britisch",
+  "avoid": [
+   "favorite",
+   "favorites"
+  ],
+  "match": "favorit"
+ },
+ {
+  "de": "Kennung",
+  "en": "identifier",
+  "note": "nicht „ID“ im Fliesstext",
+  "avoid": []
+ },
+ {
+  "de": "Sprachmodell / lokales Modell",
+  "en": "language model / local model",
+  "note": "",
+  "avoid": []
+ },
+ {
+  "de": "Verschlagwortung",
+  "en": "tagging",
+  "note": "",
+  "avoid": []
+ },
+ {
+  "de": "Verwaltung",
+  "en": "Settings",
+  "note": "Zahnrad",
+  "avoid": [
+   "administration",
+   "admin"
+  ],
+  "match": "verwaltung"
+ },
+ {
+  "de": "Heute",
+  "en": "Today",
+  "note": "",
+  "avoid": []
+ },
+ {
+  "de": "Fundus Cloud / Paket / Kontakt / Postfach",
+  "en": "Fundus Cloud / package / contact / mailbox",
+  "note": "Produktname bleibt",
+  "avoid": []
+ },
+ {
+  "de": "Fingerabdruck / Wiederherstellungscode",
+  "en": "fingerprint / recovery code",
+  "note": "Fingerabdruck-Wörter kommen vom Server, nie übersetzen",
+  "avoid": []
+ },
+ {
+  "de": "gemeinsames Projekt / Mitglied",
+  "en": "shared project / member",
+  "note": "",
+  "avoid": []
+ },
+ {
+  "de": "Session (Claude-Session)",
+  "en": "session",
+  "note": "",
+  "avoid": []
+ },
+ {
+  "de": "Auftrag für Session",
+  "en": "session brief",
+  "note": "Inhalt bleibt deutsch (PLAN 2.8)",
+  "avoid": []
+ },
+ {
+  "de": "Erhaltene Foliensätze / Gesendet",
+  "en": "Received slide sets / Sent",
+  "note": "",
+  "avoid": []
+ },
+ {
+  "de": "Inspector / Galerie / Befehlspalette",
+  "en": "inspector / gallery / command palette",
+  "note": "",
+  "avoid": []
+ },
+ {
+  "de": "Hell / Dunkel / Auto",
+  "en": "Light / Dark / Auto",
+  "note": "",
+  "avoid": []
+ },
+ {
+  "de": "Evidenzarchiv",
+  "en": "evidence archive",
+  "note": "Untertitel der Marke",
+  "avoid": []
+ },
+ {
+  "de": "Statistik",
+  "en": "statistics",
+  "note": "",
+  "avoid": []
+ },
+ {
+  "de": "British English allgemein",
+  "en": "colour, organisation, catalogue, favourite, licence (noun)",
+  "note": "PLAN 2.9",
+  "avoid": [
+   "color",
+   "colors",
+   "organization",
+   "organizations",
+   "license"
+  ]
+ },
+ {
+  "de": "Fundstelle",
+  "en": "locator",
+  "note": "eine Übersetzung überall (WP-T)",
+  "avoid": [
+   "location"
+  ],
+  "match": "fundstelle"
+ },
+ {
+  "de": "Rhythmus (Datensatz, neue Ausgaben)",
+  "en": "frequency",
+  "note": "eine Übersetzung überall (WP-T)",
+  "avoid": [
+   "schedule"
+  ],
+  "match": "rhythmus"
+ },
+ {
+  "de": "abgleichen",
+  "en": "sync",
+  "note": "",
+  "avoid": []
+ },
+ {
+  "de": "abschliessen",
+  "en": "complete",
+  "note": "",
+  "avoid": []
+ },
+ {
+  "de": "Beiträge",
+  "en": "contributions",
+  "note": "",
+  "avoid": []
+ },
+ {
+  "de": "Anordnung",
+  "en": "layout",
+  "note": "",
+  "avoid": []
+ },
+ {
+  "de": "nicht belegbar",
+  "en": "unsupported",
+  "note": "",
+  "avoid": []
+ },
+ {
+  "de": "Schwerpunkte",
+  "en": "focus",
+  "note": "",
+  "avoid": []
+ },
+ {
+  "de": "Umfang",
+  "en": "scope",
+  "note": "",
+  "avoid": []
+ },
+ {
+  "de": "Ablauf (Frist)",
+  "en": "expiry",
+  "note": "",
+  "avoid": []
+ },
+ {
+  "de": "Zurückholen (Archiv)",
+  "en": "bring back",
+  "note": "",
+  "avoid": []
+ },
+ {
+  "de": "Vorgang",
+  "en": "operation",
+  "note": "",
+  "avoid": []
+ },
+ {
+  "de": "Fällige Ausgaben",
+  "en": "editions due",
+  "note": "",
+  "avoid": []
+ },
+ {
+  "de": "Erhebung (Medien)",
+  "en": "survey",
+  "note": "",
+  "avoid": []
+ },
+ {
+  "de": "Freigabe",
+  "en": "clearance / sharing",
+  "note": "Rechte = clearance, Teilen = sharing",
+  "avoid": []
+ },
+ {
+  "de": "Herkunft (Datei)",
+  "en": "origin",
+  "note": "Reiter „Herkunft“ eines Datensatzes = lineage",
+  "avoid": []
+ },
+ {
+  "de": "Datensatz (Eintrag in der Datenqualität)",
+  "en": "entry",
+  "note": "",
+  "avoid": []
+ },
+ {
+  "de": "Datensätze (Zeilen in der Bereinigung)",
+  "en": "records",
+  "note": "",
+  "avoid": []
+ },
+ {
+  "de": "Steckbrief",
+  "en": "profile",
+  "note": "",
+  "avoid": []
+ },
+ {
+  "de": "ausgelagert",
+  "en": "offloaded",
+  "note": "",
+  "avoid": []
+ },
+ {
+  "de": "Umschlüsselung",
+  "en": "crosswalk",
+  "note": "",
+  "avoid": []
+ },
+ {
+  "de": "BFS",
+  "en": "FSO",
+  "note": "Bundesamt für Statistik = Federal Statistical Office",
+  "avoid": []
+ },
+ {
+  "de": "übernehmen (in ein Projekt)",
+  "en": "take over",
+  "note": "Übernehmen (Vorschlag) = accept",
+  "avoid": []
+ },
+ {
+  "de": "Stammbaum",
+  "en": "family tree",
+  "note": "",
+  "avoid": []
+ },
+ {
+  "de": "Agent beauftragen",
+  "en": "brief an agent",
+  "note": "",
+  "avoid": []
+ },
+ {
+  "de": "heute gültig",
+  "en": "in force today",
+  "note": "",
+  "avoid": []
+ },
+ {
+  "de": "Prüfung (Daten)",
+  "en": "check",
+  "note": "Prüfung (Folien) = review",
+  "avoid": []
+ },
+ {
+  "de": "Punkte (Sparkline)",
+  "en": "values",
+  "note": "",
+  "avoid": []
+ }
+]

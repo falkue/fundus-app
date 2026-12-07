@@ -19,7 +19,7 @@ import time
 import urllib.error
 from datetime import datetime, timedelta, timezone
 
-from fundus import llm
+from fundus import i18n, llm
 
 CACHE_SECONDS = 60
 PROBE_TIMEOUT = 2.0
@@ -48,29 +48,25 @@ def classify(reason: str | None) -> str | None:
     return "error"
 
 
+# class → (sentence for search answers – written in English, so MCP answers stay English –, short label of the portal's
+# status line – written in German); texts in fundus/locales/<lang>.json
 _WORDS = {
-    "no_embeddings": ("semantic search is not set up yet (no item vectors) – this is a full-text result",
-                      "Semantische Suche noch nicht eingerichtet (keine Vektoren) – nur Volltextsuche"),
-    "timeout": ("the embedding server did not answer in time (busy?) – this is a full-text result only",
-                "Embedding-Server hat nicht rechtzeitig geantwortet – nur Volltextsuche"),
-    "switched_off": ("the language model is switched off in the settings – this is a full-text result only",
-                     "Sprachmodell in den Einstellungen ausgeschaltet – nur Volltextsuche"),
-    "not_found": ("the embedding endpoint or model was not found (404) – check the model settings; full-text result only",
-                  "Embedding-Endpunkt oder -Modell nicht gefunden (404) – Einstellungen prüfen; nur Volltextsuche"),
-    "unreachable": ("the embedding server is not reachable – this is a full-text result only",
-                    "Embedding-Server nicht erreichbar – nur Volltextsuche"),
-    "error": ("semantic search failed – this is a full-text result only",
-              "Semantische Suche fehlgeschlagen – nur Volltextsuche"),
+    "no_embeddings": ("health.fallback.no_embeddings", "health.fallback_short.no_embeddings"),
+    "timeout": ("health.fallback.timeout", "health.fallback_short.timeout"),
+    "switched_off": ("health.fallback.switched_off", "health.fallback_short.switched_off"),
+    "not_found": ("health.fallback.not_found", "health.fallback_short.not_found"),
+    "unreachable": ("health.fallback.unreachable", "health.fallback_short.unreachable"),
+    "error": ("health.fallback.error", "health.fallback_short.error"),
 }
 
 
-def describe_fallback(reason: str | None, lang: str = "en") -> str | None:
-    """The fallback reason in plain words; None when there was no fallback."""
+def describe_fallback(reason: str | None, lang: str | None = None, short: bool = False) -> str | None:
+    """The fallback reason in plain words (`short`: the label of the portal's status line); None when there was no
+    fallback. Language: `lang`, else the request's; without a request the language the text was written in."""
     c = classify(reason)
     if c is None:
         return None
-    en, de = _WORDS[c]
-    return de if lang == "de" else en
+    return i18n.tr(_WORDS[c][1 if short else 0], lang=lang)
 
 
 # ------------------------------------------------------------------ endpoint probe
@@ -157,7 +153,7 @@ def fallback_stats(store, hours: int = 24) -> dict:
            "by_reason": by, "last_fallback": None}
     if last:
         out["last_fallback"] = {"ts": last[0], "reason": last[1], "class": classify(last[1]),
-                                "label": describe_fallback(last[1], "de"), "actor": last[2]}
+                                "label": describe_fallback(last[1], short=True), "actor": last[2]}
     return out
 
 
@@ -188,9 +184,8 @@ def health(store, force: bool = False) -> dict:
         state = "degraded"
     else:
         state = "ok"
-    labels = {"ok": "Semantische Suche läuft", "off": "Sprachmodell ausgeschaltet – nur Volltextsuche",
-              "down": "Semantische Suche nicht verfügbar – nur Volltextsuche",
-              "degraded": "Semantische Suche fällt oft auf Volltext zurück"}
+    labels = {"ok": i18n.tr("health.search.ok"), "off": i18n.tr("health.search.off"), "down": i18n.tr("health.search.down"),
+              "degraded": i18n.tr("health.search.degraded")}
     return {
         "ok": state in ("ok", "off"),
         "search": {"state": state, "label": labels[state], "semantic_ready": ready, **fb},

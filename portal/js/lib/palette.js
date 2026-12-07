@@ -7,25 +7,30 @@
  * den Beleg. ↑/↓ wählen, Enter öffnet, Esc schliesst; „Alle Treffer ›“ öffnet die volle Ansicht mit der Suche.
  * Hilfe (0.3.6): „Was ist neu?“ öffnet die Tour der laufenden Version (lib/whatsnew.js).
  * Bindung: ⌘K immer, Strg+K ausserhalb von Eingabefeldern. window.fundusPalette() öffnet sie (Suchfeld der Seitenleiste).
+ * Sprache (0.3.8): Texte aus palette.*; „Sprache: English“ (je weitere angebotene Sprache ein Eintrag, dazu Auto) erscheint
+ * in der Gruppe Hilfe, sobald die Eingabe passt („sprache“, „language“, der Name der Sprache).
  */
+// i18n: done
 import { el } from './dom.js';
+import { t, tn, locale, lang, offered, langPref, setLang } from './i18n.js';
 import { openViewer } from '../views/viewer.js';
 import { openSelfReviews, continueHref, describe, startSelfReview } from '../views/selbstreview-start.js';
 import { openWhatsNew } from './whatsnew.js';
 
 const arr = (v) => (Array.isArray(v) ? v : []);
 const N = 5;
-const KIND = { observation: 'Zahl', fact: 'Fakt', quote: 'Zitat', study: 'Studie', practice: 'Praxis', forecast: 'Prognose' };
+const KIND = Object.fromEntries(['observation', 'fact', 'quote', 'study', 'practice', 'forecast'].map((k) => [k, t(`common.kind.${k}`)]));
 const PREFIX = { p: 'projects', f: 'slides', b: 'evidence', d: 'datasets' };
 const GROUPS = [
-  { id: 'actions', title: 'Aktionen' },
-  { id: 'projects', title: 'Projekte & Foliensätze' },
-  { id: 'slides', title: 'Folien', all: (q) => `#suche?q=${encodeURIComponent(q)}` },
-  { id: 'evidence', title: 'Belege', all: (q) => `#belege?q=${encodeURIComponent(q)}` },
-  { id: 'datasets', title: 'Datensätze', all: (q) => `#daten?q=${encodeURIComponent(q)}` },
-  { id: 'help', title: 'Hilfe' },
+  { id: 'actions', title: t('palette.group.actions') },
+  { id: 'projects', title: t('palette.group.projects') },
+  { id: 'slides', title: t('palette.group.slides'), all: (q) => `#suche?q=${encodeURIComponent(q)}` },
+  { id: 'evidence', title: t('palette.group.evidence'), all: (q) => `#belege?q=${encodeURIComponent(q)}` },
+  { id: 'datasets', title: t('palette.group.datasets'), all: (q) => `#daten?q=${encodeURIComponent(q)}` },
+  { id: 'help', title: t('palette.group.help') },
 ];
-const nf = new Intl.NumberFormat('de-CH', { maximumFractionDigits: 2 });
+const nf = new Intl.NumberFormat(locale, { maximumFractionDigits: 2 });
+const selfReviewError = (e) => window.alert?.(t('palette.error.self_review', { msg: e.message }));
 
 let overview = null;      // {at, data} – Projekte und Foliensätze
 let selfOpen = null;      // {at, data} – offene Selbst-Reviews (GET /api/reviews)
@@ -38,22 +43,22 @@ async function openReviews() {
 /** Aktionen: offene Selbst-Reviews fortsetzen (immer, passend zur Eingabe gefiltert) und Foliensätze per Selbst-Review starten. */
 export function matchActions(open, data, q) {
   const words = String(q ?? '').toLowerCase().split(/\s+/).filter(Boolean);
-  const hit = (t) => words.every((w) => t.toLowerCase().includes(w) || 'selbst-review'.includes(w));
+  const hit = (s) => words.every((w) => s.toLowerCase().includes(w) || 'selbst-review'.includes(w));
   const names = new Map(arr(data?.projects).map((p) => [p.project, p.title || p.project]));
   const out = [];
   for (const r of arr(open)) {
-    const label = `Selbst-Review fortsetzen: ${r.scope_label ?? r.title}`;
+    const label = t('palette.action.continue', { scope: r.scope_label ?? r.title });
     if (!hit(`${label} ${names.get(r.project) ?? r.project}`)) continue;
     const d = describe(r);
-    out.push({ tag: 'Aktion', title: label, meta: `${names.get(r.project) ?? r.project} · ${d.at} · ${d.sub}`, href: continueHref(r) });
+    out.push({ tag: t('palette.tag.action'), title: label, meta: `${names.get(r.project) ?? r.project} · ${d.at} · ${d.sub}`, href: continueHref(r) });
   }
   if (words.length) {
     for (const p of arr(data?.projects)) {
       for (const s of arr(p.sets)) {
-        const label = `Selbst-Review: ${s.title || s.slug}`;
+        const label = t('palette.action.start', { set: s.title || s.slug });
         if (!hit(`${label} ${p.title || p.project}`) || out.some((o) => o.title.endsWith(`: ${s.title || s.slug}`))) continue;
-        out.push({ tag: 'Aktion', title: label, meta: `${p.title || p.project} · ${s.exhibits ?? 0} Folien · starten`,
-          action: () => startSelfReview({ project: p.project, set: s.id }).catch((e) => window.alert?.(`Selbst-Review: ${e.message}`)) });
+        out.push({ tag: t('palette.tag.action'), title: label, meta: t('palette.action.start_meta', { project: p.title || p.project, n: s.exhibits ?? 0 }),
+          action: () => startSelfReview({ project: p.project, set: s.id }).catch(selfReviewError) });
       }
     }
   }
@@ -62,10 +67,22 @@ export function matchActions(open, data, q) {
 /** Hilfe (0.3.6): „Was ist neu?“ öffnet die Tour der laufenden Version wieder – bei leerer Eingabe und passenden Wörtern. */
 export function matchHelp(q) {
   const words = String(q ?? '').toLowerCase().split(/\s+/).filter(Boolean);
-  const keys = 'was ist neu? neuerungen tour hilfe what\'s new whats new update version';
+  const keys = 'was ist neu? neuerungen tour hilfe what\'s new whats new update version';   // i18n-ignore: search words (all languages)
   if (!words.every((w) => keys.includes(w))) return [];
-  return [{ tag: 'Hilfe', title: 'Was ist neu?', meta: 'Kurze Tour durch die Neuerungen dieser Version',
-    action: () => openWhatsNew().then((ok) => { if (!ok) window.alert?.('Für diese Version gibt es keine Tour.'); }) }];
+  return [{ tag: t('palette.tag.help'), title: t('palette.help.whats_new'), meta: t('palette.help.whats_new_meta'),
+    action: () => openWhatsNew().then((ok) => { if (!ok) window.alert?.(t('palette.help.no_tour')); }) }];
+}
+/** Sprache (0.3.8): „Sprache: English“ je weitere angebotene Sprache (und Auto, wenn eine feste Sprache gewählt ist) –
+ * nur bei passender Eingabe („sprache“, „language“, „lang“, Name oder Kürzel der Sprache), damit die leere Palette bleibt. */
+export function matchLang(q, { langs = offered(), active = lang, pref = langPref() } = {}) {
+  const words = String(q ?? '').toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return [];
+  const base = 'sprache language langue lingua idioma lang';   // i18n-ignore: search words (all languages)
+  const hit = (extra) => words.every((w) => `${base} ${extra}`.toLowerCase().includes(w));
+  const out = langs.filter((l) => l.id !== active && hit(`${l.label} ${l.id} ${l.short ?? ''}`))
+    .map((l) => ({ tag: t('palette.tag.help'), title: t('palette.lang.switch', { lang: l.label }), meta: t('palette.lang.meta'), action: () => setLang(l.id) }));
+  if (pref !== 'auto' && hit('auto browser')) out.push({ tag: t('palette.tag.help'), title: t('palette.lang.auto'), meta: t('palette.lang.meta'), action: () => setLang('auto') });
+  return out;
 }
 async function projects() {
   if (overview && Date.now() - overview.at < 60000) return overview.data;
@@ -96,17 +113,18 @@ export function parse(raw) {
 }
 
 function matchProjects(data, q) {
-  const t = q.toLowerCase();
+  const ql = q.toLowerCase();
   const out = [];
   for (const p of arr(data.projects)) {
     const name = p.title || p.project;
-    if (!t || `${name} ${p.project}`.toLowerCase().includes(t)) {
-      out.push({ title: name, meta: `${p.exhibits ?? 0} Folien${arr(p.sets).length > 1 ? ` · ${arr(p.sets).length} Foliensätze` : ''}`, tag: 'Projekt',
+    if (!ql || `${name} ${p.project}`.toLowerCase().includes(ql)) {
+      const n = p.exhibits ?? 0;
+      out.push({ title: name, meta: arr(p.sets).length > 1 ? t('palette.project.meta_sets', { n, sets: arr(p.sets).length }) : t('palette.project.meta', { n }), tag: t('palette.tag.project'),
         href: `#folien?p=${encodeURIComponent(p.project)}` });
     }
     for (const s of arr(p.sets)) {
-      if (t && arr(p.sets).length > 1 && `${s.title} ${s.slug}`.toLowerCase().includes(t)) {
-        out.push({ title: s.title || s.slug, meta: `${name} · ${s.exhibits ?? 0} Folien`, tag: 'Foliensatz',
+      if (ql && arr(p.sets).length > 1 && `${s.title} ${s.slug}`.toLowerCase().includes(ql)) {
+        out.push({ title: s.title || s.slug, meta: t('palette.set.meta', { project: name, n: s.exhibits ?? 0 }), tag: t('palette.tag.set'),
           href: `#folien?p=${encodeURIComponent(p.project)}&set=${s.id}` });
       }
     }
@@ -119,12 +137,12 @@ let dlg = null;
 export function open(initial = '') {
   if (dlg?.open) { dlg.querySelector('input')?.select(); return; }
   dlg?.remove();
-  const input = el('input.pal__input', { type: 'search', placeholder: 'Suchen: Projekte, Folien, Belege, Datensätze …', 'aria-label': 'Suchen', autocomplete: 'off',
+  const input = el('input.pal__input', { type: 'search', placeholder: t('palette.input.placeholder'), 'aria-label': t('common.action.search'), autocomplete: 'off',
     spellcheck: 'false', role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'pal-list' });
-  const list = el('div.pal__list#pal-list', { role: 'listbox', 'aria-label': 'Treffer' });
-  const foot = el('div.pal__foot', el('span', el('kbd', '↑'), el('kbd', '↓'), ' wählen · ', el('kbd', '↵'), ' öffnen · ', el('kbd', 'Esc'), ' schliessen'),
-    el('span.pal__grow'), el('span', 'p: Projekte · f: Folien · b: Belege · d: Daten · #123 Folie'));
-  dlg = el('dialog.pal', { 'aria-label': 'Befehlspalette' }, el('div.pal__head', el('span.pal__icon', { 'aria-hidden': 'true' }, '⌕'), input), list, foot);
+  const list = el('div.pal__list#pal-list', { role: 'listbox', 'aria-label': t('palette.list.label') });
+  const foot = el('div.pal__foot', el('span', tn('palette.foot.keys', { up: el('kbd', '↑'), down: el('kbd', '↓'), enter: el('kbd', '↵'), esc: el('kbd', 'Esc') })),
+    el('span.pal__grow'), el('span', t('palette.foot.prefixes')));
+  dlg = el('dialog.pal', { 'aria-label': t('palette.dialog.label') }, el('div.pal__head', el('span.pal__icon', { 'aria-hidden': 'true' }, '⌕'), input), list, foot);
   document.body.append(dlg);
   const state = { items: [], sel: 0, groups: {}, q: '', ctrl: null, seq: 0 };
 
@@ -138,11 +156,11 @@ export function open(initial = '') {
       if (!res) continue;
       const items = arr(res.items);
       if (!items.length && !res.loading && !res.error) continue;
-      const head = el('div.pal__ghead', el('span', g.title), res.loading ? el('span.pal__muted', ' · lädt …') : null,
+      const head = el('div.pal__ghead', el('span', g.title), res.loading ? el('span.pal__muted', t('palette.group.loading')) : null,
         res.error ? el('span.pal__muted', ` · ${res.error}`) : null,
         (typeof res.total === 'string' || res.total > items.length) ? el('span.pal__muted', ` · ${res.total}`) : null, el('span.pal__grow'));
       if (g.all && q) {
-        const all = el('a.pal__all', { href: g.all(q) }, 'Alle Treffer ›');
+        const all = el('a.pal__all', { href: g.all(q) }, t('palette.group.all'));
         all.addEventListener('click', () => close());
         head.append(all);
       }
@@ -159,7 +177,7 @@ export function open(initial = '') {
         nodes.push(row);
       }
     }
-    if (!nodes.length) nodes.push(el('div.pal__empty', input.value.trim() ? 'Keine Treffer.' : 'Tippen zum Suchen.'));
+    if (!nodes.length) nodes.push(el('div.pal__empty', input.value.trim() ? t('palette.empty.none') : t('palette.empty.hint')));
     list.replaceChildren(...nodes);
     state.sel = Math.min(state.sel, Math.max(0, state.items.length - 1));
     mark();
@@ -197,7 +215,7 @@ export function open(initial = '') {
     if (!only || only === 'projects') {
       Promise.all([openReviews(), projects()]).then(([open, d]) => set('actions', { items: matchActions(open, d, q).slice(0, N) })).catch(() => {});
     }
-    if (!only) state.groups.help = { items: matchHelp(q) };
+    if (!only) state.groups.help = { items: [...matchHelp(q), ...matchLang(q)] };
     if (q.length < 2) { draw(); return; }
     const lim = only ? 20 : N;
     for (const g of ['slides', 'evidence', 'datasets']) if (want(g)) state.groups[g] = { loading: true, items: [] };
@@ -208,8 +226,8 @@ export function open(initial = '') {
         set('slides', { total: r.count, items: slides.map((s, i) => ({ title: s.title || s.ref, meta: `${s.project}${s.set_title ? ` · ${s.set_title}` : ''}${s.year ? ` · ${s.year}` : ''}`,
           thumb: s.preview_url ?? null, right: s.label ?? null,
           action: () => openViewer(slides.map((x) => ({ png: x.png_url ?? x.preview_url, preview: x.preview_url, title: x.title, sub: x.ref, href: `#folien?p=${encodeURIComponent(x.project)}`,
-            selfReview: x.id && x.project ? () => startSelfReview({ project: x.project, slides: [x.id], at: x.id }).catch((e) => window.alert?.(`Selbst-Review: ${e.message}`)) : null })), i) })) });
-      }).catch((e) => { if (e.name !== 'AbortError') set('slides', { error: 'nicht erreichbar', items: [] }); });
+            selfReview: x.id && x.project ? () => startSelfReview({ project: x.project, slides: [x.id], at: x.id }).catch(selfReviewError) : null })), i) })) });
+      }).catch((e) => { if (e.name !== 'AbortError') set('slides', { error: t('palette.error.unreachable'), items: [] }); });
     }
     if (want('evidence')) {
       getJSON(`/api/evidence?q=${encodeURIComponent(q)}&limit=${lim}&facets=0`, ctrl.signal).then((r) => {
@@ -217,27 +235,27 @@ export function open(initial = '') {
           meta: [it.source?.publisher ?? it.source?.title, it.period, it.geo].filter(Boolean).join(' · '),
           right: it.value != null ? `${nf.format(it.value)}${it.unit ? ` ${it.unit}` : ''}` : null,
           href: `#belege?q=${encodeURIComponent(q)}&sel=${it.ref}` })) });
-      }).catch((e) => { if (e.name !== 'AbortError') set('evidence', { error: 'nicht erreichbar', items: [] }); });
+      }).catch((e) => { if (e.name !== 'AbortError') set('evidence', { error: t('palette.error.unreachable'), items: [] }); });
     }
     if (want('datasets')) {
       getJSON(`/api/datasets?q=${encodeURIComponent(q)}&limit=${lim}`, ctrl.signal).then((r) => {
-        set('datasets', { total: r.total, items: arr(r.datasets).map((d) => ({ tag: 'Daten', title: d.title,
+        set('datasets', { total: r.total, items: arr(r.datasets).map((d) => ({ tag: t('palette.tag.data'), title: d.title,
           meta: [d.ref, d.publisher, d.period].filter(Boolean).join(' · '), href: `#daten?i=${d.id}&q=${encodeURIComponent(q)}` })) });
-      }).catch((e) => { if (e.name !== 'AbortError') set('datasets', { error: 'nicht erreichbar', items: [] }); });
+      }).catch((e) => { if (e.name !== 'AbortError') set('datasets', { error: t('palette.error.unreachable'), items: [] }); });
     }
   }
   function jumpItem(j) {
     if (j.kind === 'slide') {
-      return { tag: 'Folie', title: `Folie #${j.id} öffnen`, action: async () => {
+      return { tag: t('palette.tag.slide'), title: t('palette.jump.slide', { id: j.id }), action: async () => {
         try {
           const s = await getJSON(`/api/exhibits/${j.id}`);
           openViewer([{ png: s.urls?.png ?? s.urls?.preview, preview: s.urls?.preview, title: s.title, sub: `#${s.id} · ${s.project}/${s.slug}`,
-            href: `#folien?p=${encodeURIComponent(s.project)}`, selfReview: () => startSelfReview({ project: s.project, slides: [s.id], at: s.id }).catch((e) => window.alert?.(`Selbst-Review: ${e.message}`)) }]);
-        } catch (e) { window.alert?.(`Folie #${j.id}: ${e.message}`); }
+            href: `#folien?p=${encodeURIComponent(s.project)}`, selfReview: () => startSelfReview({ project: s.project, slides: [s.id], at: s.id }).catch(selfReviewError) }]);
+        } catch (e) { window.alert?.(t('palette.jump.slide_error', { id: j.id, msg: e.message })); }
       } };
     }
-    if (j.kind === 'dataset') return { tag: 'Daten', title: `dataset:${j.id} öffnen`, href: `#daten?d=${j.id}` };
-    return { tag: KIND[j.kind] ?? j.kind, title: `${j.kind}:${j.id} öffnen`, href: `#belege?sel=${j.kind}:${j.id}` };
+    if (j.kind === 'dataset') return { tag: t('palette.tag.data'), title: t('palette.jump.ref', { ref: `dataset:${j.id}` }), href: `#daten?d=${j.id}` };
+    return { tag: KIND[j.kind] ?? j.kind, title: t('palette.jump.ref', { ref: `${j.kind}:${j.id}` }), href: `#belege?sel=${j.kind}:${j.id}` };
   }
 
   let timer = null;

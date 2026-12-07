@@ -15,6 +15,8 @@ from datetime import datetime, timezone
 
 from fundus import exhibits as ex
 from fundus import reviews as rv
+from fundus import i18n
+from fundus.i18n import UserError, UserLookupError
 from fundus.store import Store
 
 POOL = 120            # hits retrieved before the filters
@@ -183,7 +185,7 @@ def search(store: Store, question: str, years=None, min_confidence=None, levels=
     from fundus import query as q
     question = (question or "").strip()
     if not question and not favorites:
-        raise ValueError("ask a question")
+        raise UserError("slide_search.ask_question")
     ys, lv = _years_arg(years), _levels_arg(min_confidence, levels)
     if question:
         res = q.search(store, question, kind="exhibit", limit=POOL, include_internal=include_internal,
@@ -229,7 +231,9 @@ def _coll(store: Store, ref):
     if r is None:
         names = [x[0] for x in store.db.execute("SELECT slug FROM slide_collection ORDER BY updated_at DESC LIMIT 30")]
         near = [n for n in names if _slugify(ref)[:5] in n] or names[:8]
-        raise LookupError(f"saved search '{ref}' not found" + (f"; known: {', '.join(near)}" if near else ""))
+        if near:
+            raise UserLookupError("slide_search.not_found_known", ref=ref, known=", ".join(near))
+        raise UserLookupError("slide_search.not_found", ref=ref)
     return r
 
 
@@ -238,13 +242,13 @@ def save(store: Store, name: str, exhibits: list, question: str | None = None, f
     """Save a selection under a name. exhibits: ids or refs; aspects [{name, summary, slides}] assign each slide an aspect."""
     name = " ".join(str(name or "").split())[:120]
     if not name:
-        raise ValueError("a saved search needs a name")
+        raise UserError("slide_search.save_needs_name")
     slug = _slugify(name)
     if store.db.execute("SELECT 1 FROM slide_collection WHERE slug = ?", (slug,)).fetchone():
-        raise ValueError(f"a saved search '{slug}' exists already – choose another name or add to it")
+        raise UserError("slide_search.exists_add", slug=slug)
     ids = _ids(store, exhibits)
     if not ids:
-        raise ValueError("no slides to save")
+        raise UserError("slide_search.nothing_to_save")
     of = {int(i): a["name"] for a in aspects or [] for i in a.get("slides") or []}
     cur = store.db.execute("INSERT INTO slide_collection(slug, name, query, filters, aspects, note, created_by) VALUES (?,?,?,?,?,?,?)",
                            (slug, name, question, json.dumps(filters) if filters else None,
@@ -262,7 +266,7 @@ def _ids(store: Store, exhibits) -> list[int]:
         r = ex._resolve(store, x, include_internal=True) if not (isinstance(x, int) or str(x).isdigit()) else \
             store.db.execute("SELECT id FROM exhibit WHERE id = ?", (int(x),)).fetchone()
         if r is None:
-            raise LookupError(f"slide {x} not found")
+            raise UserLookupError("slide_search.slide_not_found", x=x)
         if r["id"] not in out:
             out.append(r["id"])
     return out
@@ -299,7 +303,8 @@ def get(store: Store, ref, include_internal: bool = True, visible_project: str |
     groups = [g for g in groups if g["slides"]]
     loose = [s["id"] for s in slides if not s.get("aspect") or s["aspect"] not in names]
     if loose:
-        groups.append({"name": "Ohne Aspekt" if groups else "Folien", "summary": None, "slides": loose})
+        groups.append({"name": i18n.tr("slide_search.group.no_aspect" if groups else "slide_search.group.slides"),
+                       "summary": None, "slides": loose})
     projects = sorted({s["project"] for s in slides})
     out = {"id": r["id"], "ref": f"search:{r['slug']}", "slug": r["slug"], "name": r["name"], "question": r["query"],
            "filters": json.loads(r["filters"]) if r["filters"] else None, "note": r["note"], "count": len(slides),
@@ -325,10 +330,10 @@ def update(store: Store, ref, name: str | None = None, note: str | None = None, 
     if name is not None:
         name = " ".join(str(name).split())[:120]
         if not name:
-            raise ValueError("name must not be empty")
+            raise UserError("slide_search.name_empty")
         slug = _slugify(name)
         if slug != r["slug"] and store.db.execute("SELECT 1 FROM slide_collection WHERE slug = ?", (slug,)).fetchone():
-            raise ValueError(f"a saved search '{slug}' exists already")
+            raise UserError("slide_search.exists", slug=slug)
         store.db.execute("UPDATE slide_collection SET name = ?, slug = ? WHERE id = ?", (name, slug, cid))
     if note is not None:
         store.db.execute("UPDATE slide_collection SET note = ? WHERE id = ?", (note.strip() or None, cid))
@@ -357,7 +362,7 @@ def rerun(store: Store, ref, chat=None) -> dict:
     """The saved question with its filters on today's slides: new candidates (not in the selection yet) for adding."""
     r = _coll(store, ref)
     if not r["query"]:
-        raise ValueError("this saved search has no question to run again")
+        raise UserError("slide_search.no_question")
     f = json.loads(r["filters"]) if r["filters"] else {}
     res = search(store, r["query"], years=f.get("years"), levels=f.get("levels"), project=f.get("project"), kind=f.get("kind"),
                  include_internal=True, chat=chat)
@@ -391,11 +396,11 @@ def resolve_refs(store: Store, refs: list[str], min_confidence=None, levels=None
         elif kind in ("set", "deck"):
             proj, _, name = rest.partition("/")
             if not name:
-                raise ValueError(f"{kind} reference needs project/name: '{ref}'")
+                raise UserError("slide_search.ref_needs_project", kind=kind, ref=ref)
             _, _, _, ids = rv._slides_for(store, ex._slug(proj), set_ref=name if kind == "set" else None,
                                           deck=name if kind == "deck" else None)
         else:
-            raise ValueError(f"unknown reference '{ref}' – use search:<name>, set:<project>/<set>, deck:<project>/<deck>, favorites[:<project>[/<set>]]")
+            raise UserError("slide_search.unknown_ref", ref=ref)
         for i in ids:
             if i not in origin:
                 order.append(i)
@@ -425,7 +430,7 @@ def slide_files(store: Store, items: list[str], version: str = "auto") -> dict:
     from pathlib import Path
     from fundus import decks
     if version not in ("auto", "current", "verified"):
-        raise ValueError("version: auto | current | verified")
+        raise UserError("slide_search.bad_version")
     picks: list[tuple[int | None, int | None, str, str | None]] = []   # (exhibit id, pinned version, origin, file)
     for item in items or []:
         item = str(item).strip()
@@ -443,7 +448,7 @@ def slide_files(store: Store, items: list[str], version: str = "auto") -> dict:
         else:
             p = Path(item).expanduser()
             if not p.is_file():
-                raise LookupError(f"no file '{item}'")
+                raise UserLookupError("slide_search.no_file", item=item)
             sha = ex.sha256(p.read_bytes())
             col = "html_sha" if p.suffix.lower() in (".html", ".htm", ".svg") else "png_sha"
             r = store.db.execute(f"SELECT exhibit_id, n FROM exhibit_version WHERE {col} = ? ORDER BY n DESC LIMIT 1", (sha,)).fetchone()

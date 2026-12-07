@@ -43,7 +43,9 @@ from urllib.parse import quote
 
 import fundus.log
 from fundus import config as _config
+from fundus import i18n
 from fundus import projects as _projects
+from fundus.i18n import UserError, UserLookupError, UserPermissionError
 from fundus.layout import CATEGORIES, FOLDER_SLUGS, folder_slug
 from fundus.projects import titles as project_titles
 from fundus.store import ITEM_KINDS, Store, norm_url, slug as _slug
@@ -619,22 +621,22 @@ def resolve_file(store: Store, name: str, project: str | None = None, include_in
     Returns (path, content type, exhibit id); ValueError bad name, LookupError unknown, PermissionError internal."""
     m = FILE_RE.fullmatch(name or "")
     if not m:
-        raise ValueError("bad file name (expected <sha256>.png|preview.png|w2400.webp|html|svg|py)")
+        raise UserError("exhibits.bad_file_name")
     sha, ext = m.groups()
     col = {"png": "png_sha", "preview.png": "png_sha", "w2400.webp": "png_sha", "html": "html_sha", "svg": "html_sha", "py": "script_sha"}[ext]
     rows = store.db.execute(f"SELECT e.id, e.visibility, e.project FROM exhibit_version v JOIN exhibit e ON e.id = v.exhibit_id "
                             f"WHERE v.{col} = ?", (sha,)).fetchall()
     if not rows:
-        raise LookupError("not found")
+        raise UserLookupError("exhibits.not_found")
     ok = [r for r in rows if include_internal or r[1] != "internal" or (project and r[2] == project)]
     if not ok:
-        raise PermissionError("internal exhibit; pass ?project=<its project>")
+        raise UserPermissionError("exhibits.internal_file")
     p = file_path(store, sha, ext)
     if ext == "w2400.webp" and not p.is_file():
         from fundus import image_tiers           # made on the first request (LookupError if the PNG is missing)
         p = image_tiers.ensure_tier(store, sha, "w2400")
     if not p.is_file():
-        raise LookupError("not found")
+        raise UserLookupError("exhibits.not_found")
     return p, CTYPES[ext], ok[0][0]
 
 
@@ -1104,7 +1106,7 @@ def recompute(store: Store, ids: list[int] | None = None, mode: str | None = Non
 
 def set_policy(store: Store, mode: str, actor: str = "cli") -> dict:
     if mode not in POLICIES:
-        raise ValueError(f"policy must be one of {', '.join(POLICIES)}")
+        raise UserError("exhibits.bad_policy", items=', '.join(POLICIES))
     with store.batch(actor):
         store.db.execute("INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)", (POLICY_KEY, mode))
         res = recompute(store, mode=mode)
@@ -1126,11 +1128,11 @@ def set_project_sharing(store: Store, project: str, sharing: str | None, actor: 
     """Project-level sharing: 'shared', 'project' or None (follow the global policy). Applies to every slide of the
     project that has no own setting and whose slide set has none."""
     if sharing not in (*SHARING, None):
-        raise ValueError("sharing must be 'shared', 'project' or 'inherit'")
+        raise UserError("exhibits.bad_sharing")
     p = _slug(project)
     ids = [r[0] for r in store.db.execute("SELECT id FROM exhibit WHERE project = ?", (p,))]
     if not ids:
-        raise LookupError(f"no exhibits in project '{project}'")
+        raise UserLookupError("exhibits.no_exhibits_in_project", project=project)
     old = project_sharing(store).get(p)
     with store.batch(actor):
         if sharing:
@@ -1145,7 +1147,7 @@ def set_project_sharing(store: Store, project: str, sharing: str | None, actor: 
 def set_sharing(store: Store, ref, sharing: str | None, actor: str = "cli") -> dict:
     """Slide-level override: 'shared', 'project' or None (follow the set setting, project setting, policy)."""
     if sharing not in (*SHARING, None):
-        raise ValueError("sharing must be 'shared', 'project' or 'inherit'")
+        raise UserError("exhibits.bad_sharing")
     row = _resolve(store, ref, include_internal=True)
     with store.batch(actor):
         store.db.execute("UPDATE exhibit SET sharing = ? WHERE id = ?", (sharing, row["id"]))
@@ -1171,11 +1173,11 @@ def norm_folder(folder, project: str | None = None) -> str:
     if f.startswith(("/", "~")):
         proj, rel = project_rel(os.path.join(os.path.expanduser(f), "_"))
         if rel is None or (project and proj != project):
-            raise ValueError(f"folder {folder!r} is not inside the project folder of '{project}' under {PROJECTS_ROOT}")
+            raise UserError("exhibits.folder_outside_project", folder=repr(folder), project=project, root=PROJECTS_ROOT)
         f = rel.rsplit("/", 1)[0] if "/" in rel else ""
     parts = [x for x in f.replace("\\", "/").split("/") if x not in ("", ".")]
     if ".." in parts:
-        raise ValueError(f"folder must stay inside the project: {folder!r}")
+        raise UserError("exhibits.folder_leaves_project", folder=repr(folder))
     return "/".join(parts)
 
 
@@ -1223,11 +1225,12 @@ def resolve_set(store: Store, ref, project: str | None = None):
         if "/" in ref:
             project, ref = ref.split("/", 1)
         if not project:
-            raise ValueError(f"slide set '{ref}': give 'project/set', the set id or a project")
+            raise UserError("exhibits.set_ref_needs_project", ref=ref)
         r = store.db.execute("SELECT * FROM exhibit_set WHERE project = ? AND slug = ?", (_slug(project), _slug(ref))).fetchone()
     if r is None:
-        raise LookupError(f"no slide set '{ref}'" + (f" in project '{_slug(project)}'" if project else "") +
-                          " (fundus exhibits set list / set create)")
+        if project:
+            raise UserLookupError("exhibits.no_set_in_project", ref=ref, project=_slug(project))
+        raise UserLookupError("exhibits.no_set", ref=ref)
     return r
 
 
@@ -1334,11 +1337,11 @@ def _check_folders(store: Store, project: str, folders, sid: int | None = None) 
     for f in folders or []:
         nf = norm_folder(f, project)
         if nf == "":
-            raise ValueError("folder '' (the whole project) belongs to the default set; give a subfolder")
+            raise UserError("exhibits.root_folder_default_set")
         owner = store.db.execute("SELECT s.id, s.slug FROM exhibit_set_folder f JOIN exhibit_set s ON s.id = f.set_id "
                                  "WHERE f.project = ? AND f.folder = ?", (project, nf)).fetchone()
         if owner is not None and owner[0] != sid:
-            raise ValueError(f"folder '{nf}' already belongs to slide set '{project}/{owner[1]}'")
+            raise UserError("exhibits.folder_taken", nf=nf, project=project, set=owner[1])
         if nf not in out:
             out.append(nf)
     return out
@@ -1352,14 +1355,14 @@ def create_set(store: Store, project: str, title: str, folders=(), slug: str | N
     p = _slug(project)
     title = " ".join(str(title or "").split())
     if not p or not title:
-        raise ValueError("project and title are required")
+        raise UserError("exhibits.project_title_required")
     s = _slug(slug or title)
     if not s:
-        raise ValueError("cannot derive a slug from the title; give one")
+        raise UserError("exhibits.no_slug_from_title")
     with store.batch(actor):
         ensure_default_set(store, p)
         if store.db.execute("SELECT 1 FROM exhibit_set WHERE project = ? AND slug = ?", (p, s)).fetchone():
-            raise ValueError(f"slide set '{p}/{s}' exists already (fundus exhibits set show {p}/{s})")
+            raise UserError("exhibits.set_exists_hint", p=p, s=s)
         fl = _check_folders(store, p, folders)
         now = _now()
         sid = store.db.execute("INSERT INTO exhibit_set(project, slug, title, note, is_default, created_at, updated_at) "
@@ -1377,7 +1380,7 @@ def create_set(store: Store, project: str, title: str, folders=(), slug: str | N
 def add_set_folder(store: Store, ref, folder: str, project: str | None = None, actor: str = "cli") -> dict:
     from fundus import locks as _locks
     row = resolve_set(store, ref, project)
-    _locks.guard_set(store, row["id"], "a folder change")
+    _locks.guard_set(store, row["id"], i18n.lazy("locks.what.folder_change"))
     with store.batch(actor):
         fl = _check_folders(store, row["project"], [folder], row["id"])
         store.db.execute("INSERT OR IGNORE INTO exhibit_set_folder(set_id, project, folder) VALUES (?, ?, ?)",
@@ -1392,14 +1395,14 @@ def add_set_folder(store: Store, ref, folder: str, project: str | None = None, a
 def remove_set_folder(store: Store, ref, folder: str, project: str | None = None, actor: str = "cli") -> dict:
     from fundus import locks as _locks
     row = resolve_set(store, ref, project)
-    _locks.guard_set(store, row["id"], "a folder change")
+    _locks.guard_set(store, row["id"], i18n.lazy("locks.what.folder_change"))
     nf = norm_folder(folder, row["project"])
     if row["is_default"] and nf == "":
-        raise ValueError("the default set keeps folder '' (it catches everything outside other sets)")
+        raise UserError("exhibits.default_set_root")
     with store.batch(actor):
         n = store.db.execute("DELETE FROM exhibit_set_folder WHERE set_id = ? AND folder = ?", (row["id"], nf)).rowcount
         if not n:
-            raise LookupError(f"slide set '{row['project']}/{row['slug']}' has no folder '{nf}'")
+            raise UserLookupError("exhibits.set_no_folder", project=row['project'], slug=row['slug'], nf=nf)
         store.db.execute("UPDATE exhibit_set SET updated_at = ? WHERE id = ?", (_now(), row["id"]))
         store.log("exhibit_set", row["id"], "update", {"folder_removed": nf})
         res = _rebalance(store, row["project"], released_from=row["id"],
@@ -1412,19 +1415,19 @@ def rename_set(store: Store, ref, title: str | None = None, slug: str | None = N
                project: str | None = None, actor: str = "cli") -> dict:
     from fundus import locks as _locks
     row = resolve_set(store, ref, project)
-    _locks.guard_set(store, row["id"], "renaming")
+    _locks.guard_set(store, row["id"], i18n.lazy("locks.what.renaming"))
     ch = {}
     if title and " ".join(title.split()) != row["title"]:
         ch["title"] = " ".join(title.split())
     if slug and _slug(slug) != row["slug"]:
         s = _slug(slug)
         if store.db.execute("SELECT 1 FROM exhibit_set WHERE project = ? AND slug = ?", (row["project"], s)).fetchone():
-            raise ValueError(f"slide set '{row['project']}/{s}' exists already")
+            raise UserError("exhibits.set_exists", project=row['project'], s=s)
         ch["slug"] = s
     if note is not None and (note or None) != row["note"]:
         ch["note"] = note or None
     if not ch:
-        raise ValueError("nothing to change (give a new title, slug or note)")
+        raise UserError("exhibits.nothing_to_change")
     with store.batch(actor):
         store.db.execute(f"UPDATE exhibit_set SET {', '.join(f'{k} = ?' for k in ch)}, updated_at = ? WHERE id = ?",
                          [*ch.values(), _now(), row["id"]])
@@ -1437,7 +1440,7 @@ def set_set_sharing(store: Store, set_ref, sharing: str | None, actor: str = "cl
     """Set-level sharing: 'shared', 'project' or None (follow the project setting / policy). Applies to every slide of
     the set without an own setting."""
     if sharing not in (*SHARING, None):
-        raise ValueError("sharing must be 'shared', 'project' or 'inherit'")
+        raise UserError("exhibits.bad_sharing")
     row = resolve_set(store, set_ref, project)
     ids = [r[0] for r in store.db.execute("SELECT id FROM exhibit WHERE set_id = ?", (row["id"],))]
     with store.batch(actor):
@@ -1600,14 +1603,14 @@ def register(store: Store, html=None, png=None, script=None, project: str | None
     or set (fundus.locks) takes no new version and no new slide: status 'locked' with the reason, nothing is written.
     fresh: a deliberate copy – a byte-identical slide elsewhere in the set does not absorb it."""
     if not png:
-        raise ValueError("png is required")
+        raise UserError("exhibits.png_required")
     # source paths are stored as realpath (a renamed project folder kept as a symlink resolves to its new name)
     png = Path(os.path.realpath(os.path.expanduser(str(png))))
     if not png.is_file():
-        raise ValueError(f"PNG not found: {png}")
+        raise UserError("exhibits.png_not_found", png=png)
     hpath = Path(os.path.realpath(os.path.expanduser(str(html)))) if html else None
     if hpath and not hpath.is_file():
-        raise ValueError(f"HTML not found: {hpath}")
+        raise UserError("exhibits.html_not_found", path=hpath)
     if not project and not under_projects(png):
         # a render outside the project folders (session scratchpad, /tmp, Downloads): never guess a project from the folder
         # name ('scratchpad'). A copy of a registered render points to it; anything else needs project=… or the project folder.
@@ -1617,8 +1620,7 @@ def register(store: Store, html=None, png=None, script=None, project: str | None
         if known:
             return {"exhibit_id": known["id"], "project": known["project"], "slug": known["slug"], "version": known["n"],
                     "status": "duplicate", "note": f"copy outside the project folders – already registered as {known['project']}/{known['slug']} v{known['n']}"}
-        raise ValueError(f"{png} is outside ~/Projects – render into the project folder (~/Projects/<project>/…) or pass project=…; "
-                         "Fundus does not guess a project from a temporary folder")
+        raise UserError("exhibits.png_outside_projects", png=png)
     proj, root = detect_project(png)
     project = _slug(project) if project else proj
     rel_proj, rel_png = project_rel(png)
@@ -1694,9 +1696,9 @@ def register(store: Store, html=None, png=None, script=None, project: str | None
         if dup is None:
             try:
                 if row is not None:
-                    _locks.guard_exhibit(store, row["id"], "a new version")
-                    _locks.guard_review(store, row["id"], "a new version")
-                _locks.guard_set(store, set_id, "a new slide")
+                    _locks.guard_exhibit(store, row["id"], i18n.lazy("locks.what.new_version"))
+                    _locks.guard_review(store, row["id"], i18n.lazy("locks.what.new_version"))
+                _locks.guard_set(store, set_id, i18n.lazy("locks.what.new_slide"))
             except _locks.Locked as e:
                 return {"exhibit_id": row["id"] if row is not None else None, "project": project, "set_id": set_id, "slug": slug,
                         "version": row["current_version"] if row is not None else None, "status": "locked", "note": str(e)}
@@ -1878,7 +1880,7 @@ def import_dir(store: Store, path, project: str | None = None, deck: str | None 
     memberships). Read-only on the folder; files are copied into the Fundus store."""
     path = Path(os.path.realpath(os.path.expanduser(str(path))))
     if not path.is_dir():
-        raise ValueError(f"not a folder: {path}")
+        raise UserError("exhibits.not_a_folder", path=path)
     items, skipped = scan(path)
     with_src = {i["png_sha"] for i in items if i["html"]}
     first = sorted((i for i in items if i["html"] or i["png_sha"] not in with_src), key=lambda i: (i["mtime"], i["png"]))
@@ -1999,10 +2001,10 @@ def _resolve(store: Store, ref, include_internal=False, project=None):
         if not rows:
             rows = store.db.execute(_ROW + " WHERE e.slug LIKE ? ORDER BY length(e.slug) LIMIT 20", (f"%{sl}%",)).fetchall()
     if not rows:
-        raise LookupError(f"no exhibit '{ref}' (try fundus_search with kind='exhibit')")
+        raise UserLookupError("exhibits.no_exhibit", ref=ref)
     vis = [r for r in rows if q.is_visible(store, "exhibit", r, include_internal, project)]
     if not vis:
-        raise PermissionError(f"exhibit '{ref}' is internal; pass include_internal=true or its project")
+        raise UserPermissionError("exhibits.exhibit_internal", ref=ref)
     if len(vis) > 1:
         cand = [r for r in vis if r["slug"] == exhibit_slug(parts[-1])] or vis
         if project and any(r["project"] == project for r in cand):
@@ -2011,9 +2013,8 @@ def _resolve(store: Store, ref, include_internal=False, project=None):
             dflt = [r for r in cand if r["set_default"]]
             cand = dflt if len(dflt) == 1 else cand
         if len(cand) != 1:
-            raise LookupError(f"'{ref}' matches several exhibits: " +
-                              ", ".join(f"{r['id']} {r['project']}/{r['set_slug']}/{r['slug']}" for r in cand[:12]) +
-                              " – use the id or project/set/slug")
+            raise UserLookupError("exhibits.ambiguous_ref", ref=ref,
+                                  matches=", ".join(f"{r['id']} {r['project']}/{r['set_slug']}/{r['slug']}" for r in cand[:12]))
         vis = cand
     return vis[0]
 
@@ -2028,10 +2029,10 @@ def set_speaker_notes(store: Store, ref, text: str | None, project: str | None =
     from fundus import locks
     notes = str(text or "").strip() or None
     if notes and len(notes) > NOTES_MAX:
-        raise ValueError(f"speaker_notes: höchstens {NOTES_MAX} Zeichen")
+        raise UserError("exhibits.notes_too_long", max=NOTES_MAX)
     row = _resolve(store, ref, True, project)
     eid = row["id"]
-    locks.guard_exhibit(store, eid, "changing the speaker notes")
+    locks.guard_exhibit(store, eid, i18n.lazy("locks.what.changing_notes"))
     with store.batch(actor):
         store.db.execute("UPDATE exhibit SET speaker_notes = ?, updated_at = ? WHERE id = ?", (notes, _now(), eid))
         store.log("exhibit", eid, "update", {"speaker_notes": {"chars": len(notes) if notes else 0}})
@@ -2062,7 +2063,7 @@ def import_notes(store: Store, md_path, project: str, set_ref=None, deck=None, a
     from fundus import decks as _decks
     project = _slug(project or "")
     if not project:
-        raise ValueError("project: the project of the slides")
+        raise UserError("exhibits.project_required")
     notes = read_notes_md(Path(md_path).expanduser().read_text(encoding="utf-8"))
     set_id = resolve_set(store, set_ref, project)["id"] if set_ref else None
     by_pos = {}
@@ -2303,7 +2304,7 @@ def gallery(store: Store, project: str | None = None, set_ref: str | None = None
     from fundus import project_data
     data = project_data.project_datasets(store, p)       # the project's data (portal: section "Daten" below the slides)
     if not rows and not sel and not data and not store.db.execute("SELECT 1 FROM exhibit_set WHERE project = ?", (p,)).fetchone():
-        raise LookupError(f"no exhibits in project '{project}'")
+        raise UserLookupError("exhibits.no_exhibits_in_project", project=project)
     from fundus import locks as _locks
     lks = _locks.states(store, p)
     inrev = _locks.review_locks(store, project=p)

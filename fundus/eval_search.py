@@ -23,6 +23,7 @@ import time
 from pathlib import Path
 
 from fundus import query as q
+from fundus.i18n import UserError
 from fundus.store import Store
 
 FILTER_KEYS = {"kind", "industry", "topic", "region", "since", "status", "project", "include_internal", "visible_project"}
@@ -32,19 +33,19 @@ def load(path) -> dict:
     data = json.loads(Path(path).read_text(encoding="utf-8"))
     queries = data.get("queries")
     if not isinstance(queries, list):
-        raise ValueError(f"{path}: expected {{\"queries\": [...]}}")
+        raise UserError("eval_search.expected_queries", path=path)
     for i, qu in enumerate(queries):
         if not qu.get("text") or not qu.get("id"):
-            raise ValueError(f"{path}: query #{i} needs 'id' and 'text'")
+            raise UserError("eval_search.query_needs_id_text", path=path, n=i)
         bad = set(qu.get("filters") or {}) - FILTER_KEYS
         if bad:
-            raise ValueError(f"{path}: query {qu['id']} has unknown filters {sorted(bad)}")
+            raise UserError("eval_search.unknown_filters", path=path, id=qu['id'], bad=sorted(bad))
         for key, g in (qu.get("relevant") or {}).items():
             if ":" not in key or g not in (0, 1, 2):
-                raise ValueError(f"{path}: query {qu['id']}: judgment {key!r}: {g!r} (want 'kind:id': 0|1|2)")
+                raise UserError("eval_search.bad_judgment", path=path, id=qu['id'], key=repr(key), grade=repr(g))
         nonrel = qu.get("nonrelevant") or []
         if not isinstance(nonrel, list) or any(not isinstance(k, str) or ":" not in k for k in nonrel):
-            raise ValueError(f"{path}: query {qu['id']}: 'nonrelevant' must be a list of 'kind:id' strings")
+            raise UserError("eval_search.nonrelevant_list", path=path, id=qu['id'])
     return data
 
 

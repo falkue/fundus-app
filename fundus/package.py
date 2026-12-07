@@ -37,6 +37,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from fundus import exhibits as ex
+from fundus import i18n
+from fundus.i18n import UserError, UserLookupError, UserPermissionError
 from fundus.store import Store, slug as _slug
 
 FORMAT = "fundus-package"
@@ -51,9 +53,9 @@ ASSET = re.compile(r"[0-9a-f]{64}")
 CTYPES = {**ex.CTYPES, "py": "text/plain; charset=utf-8"}
 # evidence texts of rule links computed from ids in the slide/script – those ids are the sender's, never ours
 SENDER_ID_LINKS = ("fundus-refs in the slide", "explicit Fundus reference")
-REASON_LABELS = {"client_project": "Kundenprojekt", "internal_source": "interne Quelle", "internal_data": "interne Daten verknüpft",
-                 "internal_dataset": "interner Datensatz", "licence": "Datensatz mit Lizenzbeschränkung",
-                 "sharing_project": "nur im Projekt freigegeben", "visibility_internal": "intern"}
+REASON_LABELS = {r: i18n.lazy(f"package.reason.{r}") for r in ("client_project", "internal_source", "internal_data",
+                                                                "internal_dataset", "licence", "sharing_project",
+                                                                "visibility_internal")}
 LICENCE_LOCKED = re.compile(r"\b(nda|confidential|vertraulich|proprietary|internal|intern|no redistribution|not for redistribution|"
                             r"all rights reserved|non[- ]?commercial|nc\b|ycombinator|yc terms|terms of use)", re.I)
 
@@ -94,7 +96,7 @@ def global_id(store: Store, eid: int) -> str:
     """The slide's world-unique id, assigned (uuid4) on first use."""
     r = store.db.execute("SELECT global_id FROM exhibit WHERE id = ?", (eid,)).fetchone()
     if r is None:
-        raise LookupError(f"no slide {eid}")
+        raise UserLookupError("package.no_slide", eid=eid)
     if r[0]:
         return r[0]
     store.db.execute("UPDATE exhibit SET global_id = ? WHERE id = ? AND global_id IS NULL", (str(uuid.uuid4()), eid))
@@ -129,13 +131,13 @@ def _resolve(store: Store, refs) -> tuple[list[int], dict[int, str], set[int]]:
             ids = [r[0] for r in store.db.execute("SELECT e.id FROM exhibit e JOIN exhibit_set s ON s.id = e.set_id WHERE e.project = ? "
                                                   "ORDER BY s.is_default DESC, s.id, e.id", (p,))]
             if not ids:
-                raise LookupError(f"project '{rest}' has no slides")
+                raise UserLookupError("package.project_no_slides", project=rest)
             seqs |= {r[0] for r in store.db.execute("SELECT id FROM exhibit_sequence WHERE project = ?", (p,))}
             add(ids, s)
         elif kind == "set":
             proj, _, name = rest.partition("/")
             if not name:
-                raise ValueError(f"set reference needs project/set: '{s}'")
+                raise UserError("package.set_ref", ref=s)
             row = ex.resolve_set(store, name, _slug(proj))
             add([r[0] for r in store.db.execute("SELECT id FROM exhibit WHERE set_id = ? ORDER BY id", (row["id"],))], s)
             seqs |= {r[0] for r in store.db.execute("SELECT id FROM exhibit_sequence WHERE set_id = ?", (row["id"],))}
@@ -207,7 +209,7 @@ def internal_report(store: Store, refs) -> dict:
         reasons = _slide_reasons(store, row, proj, sets)
         if reasons:
             out.append({"ref": f"{row['project']}/{row['slug']}", "id": eid, "title": row["title"] or row["slug"],
-                        "reasons": reasons, "labels": [REASON_LABELS[r] for r in reasons]})
+                        "reasons": reasons, "labels": [str(REASON_LABELS[r]) for r in reasons]})
     return {"internal": out, "count": len(out), "slides": len(ids)}
 
 
@@ -418,7 +420,7 @@ def export(store: Store, refs, out_path, actor: str = "cli", include_skill: bool
     from fundus import reviews as rv
     ids, origin, seqs = _resolve(store, refs)
     if not ids:
-        raise ValueError("nothing to export – give slide ids, project/slug, set:<project>/<set>, deck:<project>/<deck> or project:<slug>")
+        raise UserError("package.nothing_to_export")
     stages = rv.slide_status(store, ids=ids)
     files: dict[str, Path | bytes] = {}
     references: list[dict] = []
@@ -590,11 +592,11 @@ def read_manifest(path) -> dict:
         try:
             man = json.loads(z.read("manifest.json").decode("utf-8"))
         except KeyError:
-            raise ValueError("not a Fundus package: manifest.json missing")
+            raise UserError("package.no_manifest")
     if man.get("format") != FORMAT:
-        raise ValueError("not a Fundus package (format)")
+        raise UserError("package.bad_format")
     if int(man.get("format_version") or 0) > FORMAT_VERSION:
-        raise ValueError(f"package format {man.get('format_version')} is newer than this Fundus ({FORMAT_VERSION}) – update Fundus")
+        raise UserError("package.format_newer", version=man.get('format_version'), current=FORMAT_VERSION)
     return man
 
 
@@ -616,19 +618,19 @@ def receive(store: Store, path, sender: str | None = None, sender_fingerprint: s
     unchanged afterwards), note it in received_package with status new. Nothing is executed or registered yet."""
     p = Path(os.path.expanduser(str(path)))
     if not p.is_file():
-        raise LookupError(f"no package file {p}")
+        raise UserLookupError("package.no_file", path=p)
     man = read_manifest(p)
     with zipfile.ZipFile(p) as z:
         names = z.namelist()
         bad = [n for n in names if _check_member(n) is None]
         if bad:
-            raise ValueError(f"package holds unexpected entries: {', '.join(bad[:5])}")
+            raise UserError("package.unexpected_entries", entries=', '.join(bad[:5]))
         for n in names:                            # integrity: content-addressed members must match their name
             k = _check_member(n)
             if k in ("file", "asset"):
                 sha = n.split("/")[1].split(".")[0]
                 if ex.sha256(z.read(n)) != sha:
-                    raise ValueError(f"package damaged: {n} does not match its hash")
+                    raise UserError("package.damaged", name=n)
         name = sender or (man.get("sender") or {}).get("name") or "unbekannt"
         prior = store.db.execute("SELECT id FROM received_package WHERE package_id = ? ORDER BY id LIMIT 1",
                                  (man.get("package_id"),)).fetchone()
@@ -678,7 +680,7 @@ def _previews(dest: Path, man: dict) -> None:
 def _row(store: Store, rid) -> tuple:
     r = store.db.execute("SELECT * FROM received_package WHERE id = ?", (int(rid),)).fetchone()
     if r is None:
-        raise LookupError(f"no received package {rid}")
+        raise UserLookupError("package.no_received", rid=rid)
     return r, json.loads(r["manifest"])
 
 
@@ -687,10 +689,10 @@ def received_file(store: Store, rid, name: str) -> tuple[Path, str]:
     r, _ = _row(store, rid)
     m = SHA_FILE.fullmatch(name or "")
     if not m:
-        raise ValueError("bad file name")
+        raise UserError("package.bad_file_name")
     p = Path(r["path"] or received_dir(store) / str(r["id"])) / "files" / name
     if not p.is_file():
-        raise LookupError("not found")
+        raise UserLookupError("package.not_found")
     return p, CTYPES[m.group(1)]
 
 
@@ -699,9 +701,9 @@ def _locked_reason(store: Store, eid: int) -> str | None:
     from fundus import locks
     lk = locks.exhibit_lock(store, eid)
     if lk:
-        return "gesperrt (Archiv)"
+        return i18n.tr("package.locked_archive")
     if locks.review_locks(store, [eid]).get(eid):
-        return "in Prüfung"
+        return i18n.tr("package.locked_review")
     return None
 
 
@@ -735,8 +737,7 @@ def _plan_slide(store: Store, s: dict) -> dict:
     return out
 
 
-CASE_LABELS = {"new": "neu", "same": "schon vorhanden", "older": "eigene Fassung ist neuer", "update": "neue Version",
-               "conflict": "beide geändert", "locked": "gesperrt oder in Prüfung – als Kopie"}
+CASE_LABELS = {c: i18n.lazy(f"package.case.{c}") for c in ("new", "same", "older", "update", "conflict", "locked")}
 
 
 def plan(store: Store, rid) -> dict:
@@ -744,7 +745,7 @@ def plan(store: Store, rid) -> dict:
     _, man = _row(store, rid)
     slides = [_plan_slide(store, s) | {"label": None} for s in man.get("slides") or []]
     for x in slides:
-        x["label"] = CASE_LABELS[x["case"]]
+        x["label"] = str(CASE_LABELS[x["case"]])
     return {"received_id": int(rid), "slides": slides}
 
 
@@ -785,7 +786,7 @@ def _unresolved(text: str, script_files: list[dict], prefixes: list[tuple[str, s
             out.append({"line": i, "path": s})
     for f in script_files:
         if f["role"] == "data":
-            out.append({"path": f["path"], "reason": "Datensatz oder Fundus-Daten des Absenders – nicht mitgeschickt"})
+            out.append({"path": f["path"], "reason": i18n.tr("package.sender_data_not_sent")})
         elif f["kind"] == "file" and not f["included"] and f["role"] in ("project", "extern") and f.get("reason", "").startswith("larger"):
             out.append({"path": f["path"], "reason": f["reason"]})
     seen, uniq = set(), []
@@ -1031,7 +1032,7 @@ def accept(store: Store, received_id, project, slides=None, decisions=None, acto
     rid = rec["id"]
     proj = _slug(str(project or ""))
     if not proj or proj == ex.TRASH_PROJECT:
-        raise ValueError("choose a project (existing or new)")
+        raise UserError("package.choose_project")
     sender = rec["sender"] or (man.get("sender") or {}).get("name") or "unbekannt"
     src_dir = Path(rec["path"] or received_dir(store) / str(rid))
     decisions = {str(k): v for k, v in (decisions or {}).items()}
@@ -1048,7 +1049,7 @@ def accept(store: Store, received_id, project, slides=None, decisions=None, acto
     for s in man.get("slides") or []:
         g = s["global_id"]
         p = _plan_slide(store, s)
-        item = {"global_id": g, "title": s["title"], "case": p["case"], "label": CASE_LABELS[p["case"]]}
+        item = {"global_id": g, "title": s["title"], "case": p["case"], "label": str(CASE_LABELS[p["case"]])}
         cur = next((v for v in s["versions"] if v["n"] == s["current_version"]), s["versions"][-1])
         if p["case"] in ("same", "older") and p.get("local"):
             # already here (selected or not): remember the own slide; a check made at the sender since still counts here
@@ -1062,7 +1063,8 @@ def accept(store: Store, received_id, project, slides=None, decisions=None, acto
             continue
         dec = decisions.get(g) or decisions.get(s["slug"]) or p["default"]
         if dec not in p["options"]:
-            raise ValueError(f"slide '{s['title'] or s['slug']}' ({CASE_LABELS[p['case']]}): choose one of {', '.join(p['options'])}, not '{dec}'")
+            raise UserError("package.choose_option", title=s['title'] or s['slug'], case=CASE_LABELS[p['case']],
+                            options=', '.join(p['options']), decision=dec)
         if dec == "skip":
             report["slides"].append(item | {"action": "skip"})
             continue
@@ -1152,7 +1154,7 @@ def _accept_decks(store: Store, man: dict, project: str, mapping: dict, rid: int
 def reject(store: Store, received_id, actor: str = "portal") -> dict:
     rec, _ = _row(store, received_id)
     if rec["status"] in ("accepted", "partly"):
-        raise ValueError("already accepted (completely or partly) – the slides are in your project; delete them there if needed")
+        raise UserError("package.already_accepted")
     with store.batch(actor):
         store.db.execute("UPDATE received_package SET status = 'rejected' WHERE id = ?", (rec["id"],))
         store.log("received_package", rec["id"], "reject", None)
@@ -1268,22 +1270,22 @@ def install_skill(store: Store, received_id, force: bool = False, actor: str = "
     rec, man = _row(store, received_id)
     sk = man.get("skill")
     if not sk:
-        raise LookupError("the package holds no skill snapshot")
+        raise UserLookupError("package.no_skill")
     tar = Path(rec["path"] or received_dir(store) / str(rec["id"])) / sk["file"]
     if not tar.is_file():
-        raise LookupError("skill snapshot missing in the received package")
+        raise UserLookupError("package.skill_missing")
     target = ex.SKILL_DIR
     inst = _installed(target)
     if inst.get("version") == sk["version"] and not inst.get("dirty") and not force:
         return {"installed": False, "reason": "already installed", "version": sk["version"], "target": str(target)}
     if not force:
         if inst.get("dirty"):
-            raise PermissionError(f"{target} has uncommitted local changes – commit them or install with force")
+            raise UserPermissionError("package.skill_dirty", target=target)
         if inst.get("date") and sk.get("date") and inst["date"] > sk["date"]:
-            raise PermissionError(f"{target} holds a newer version ({inst.get('version', '')[:12]}, {inst['date']}) than the package "
-                                  f"({sk['version'][:12]}, {sk['date']}) – install with force to replace it")
+            raise UserPermissionError("package.skill_newer", target=target, version=inst.get('version', '')[:12], date=inst['date'],
+                                      pkg_version=sk['version'][:12], pkg_date=sk['date'])
         if inst.get("exists") and not inst.get("version"):
-            raise PermissionError(f"{target} exists with an unknown version – install with force to replace it")
+            raise UserPermissionError("package.skill_unknown_version", target=target)
     target.parent.mkdir(parents=True, exist_ok=True)
     tmp = Path(tempfile.mkdtemp(prefix=".skill-", dir=target.parent))
     try:

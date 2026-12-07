@@ -3,6 +3,9 @@
  * sparkline(container, values, {width, height, min, max}) – values: Zahlen (null wird entfernt)
  * Bei < 2 Punkten: gestrichelte Grundlinie (keine Daten / zu wenig).
  */
+// i18n: done
+import { t } from '../../../js/lib/i18n.js';
+
 const d3 = globalThis.d3;
 
 export function sparkline(container, values, opts = {}) {
@@ -10,7 +13,7 @@ export function sparkline(container, values, opts = {}) {
   const v = (values ?? []).filter((x) => typeof x === 'number' && Number.isFinite(x));
   const svg = d3.select(container).append('svg')
     .attr('viewBox', `0 0 ${width} ${height}`).attr('width', width).attr('height', height)
-    .attr('role', 'img').attr('aria-label', v.length ? `Verlauf, ${v.length} Punkte` : 'kein Verlauf');
+    .attr('role', 'img').attr('aria-label', v.length ? t('stats.spark.aria', { n: v.length, count: v.length }) : t('stats.spark.none'));
   if (v.length < 2) {
     svg.append('line').attr('class', 'spark__empty').attr('x1', 0).attr('x2', width).attr('y1', height - 2).attr('y2', height - 2);
     if (v.length === 1 && dot) svg.append('circle').attr('class', 'spark__dot').attr('cx', width - 3).attr('cy', height - 2).attr('r', 2.5);

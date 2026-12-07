@@ -4,6 +4,7 @@
  * #forschung?h=<id> (forschung-hypothese.js) und #forschung?f=<id> (forschung-finding.js); Nebenseite
  * #forschung?view=uebersicht (forschung-uebersicht.js).
  */
+// i18n: done – no UI text (router; pages are translated)
 import { el } from '../lib/dom.js';
 import { hp } from './forschung-lib.js';
 import * as liste from './forschung-liste.js';

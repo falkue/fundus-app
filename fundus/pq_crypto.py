@@ -35,7 +35,8 @@ from nacl.public import PrivateKey
 from nacl.secret import SecretBox
 from nacl.signing import SigningKey, VerifyKey
 
-from fundus.cloud_crypto import CryptoError, b64, hkdf, unb64, words
+from fundus.cloud_crypto import CryptoError, CryptoUserError, b64, hkdf, unb64, words
+from fundus.i18n import UserError
 
 SEAL_VERSION = 2               # 1 = classic SealedBox (cloud_crypto.seal_key), 2 = hybrid X25519 + ML-KEM-768
 SIG_ALG = "ed25519+mldsa65"
@@ -87,7 +88,7 @@ MAX_PREV_KEM = 4               # older ML-KEM secrets kept for opening old seals
 
 def _pq_wrap_key_v2(wrap_key: bytes) -> bytes:
     if not isinstance(wrap_key, (bytes, bytearray)) or len(wrap_key) != 32:
-        raise ValueError("wrap_key: 32 Bytes erwartet")
+        raise UserError("pq_crypto.wrap_key_length")
     return hkdf(bytes(wrap_key), b"fundus-cloud pq wrap v2")
 
 
@@ -119,10 +120,10 @@ def unwrap_pq_pw(blob: str, wrap_key: bytes, uid: str) -> dict:
     """{kem_sk, kem_pk, dsa_seed, dsa_pk[, kem_sk_prev]} from wrap_pq_pw output. Wrong password/uid → CryptoError."""
     try:
         if not isinstance(blob, str) or not blob.startswith(PQ_WRAP_PREFIX):
-            raise CryptoError("unbekanntes Format der quantensicheren Schlüssel")
+            raise CryptoUserError("pq_crypto.unknown_key_format")
         raw = unb64(blob[len(PQ_WRAP_PREFIX):])
         if len(raw) < 24 + 16:
-            raise CryptoError("quantensichere Schlüssel beschädigt")
+            raise CryptoUserError("pq_crypto.keys_damaged")
         d = json.loads(sb.crypto_aead_xchacha20poly1305_ietf_decrypt(raw[24:], _pq_wrap_ad(uid), raw[:24],
                                                                      _pq_wrap_key_v2(wrap_key)))
         out = {"kem_sk": d["kem_sk"], "dsa_seed": d["dsa_seed"], **pq_public_from_secret(d["kem_sk"], d["dsa_seed"])}
@@ -132,7 +133,7 @@ def unwrap_pq_pw(blob: str, wrap_key: bytes, uid: str) -> dict:
     except CryptoError:
         raise
     except Exception as e:                      # noqa: BLE001 – libsodium/JSON/key parsing raise various types
-        raise CryptoError("quantensichere Schlüssel lassen sich nicht entschlüsseln (falsches Passwort?)") from e
+        raise CryptoUserError("pq_crypto.unwrap_failed_password") from e
 
 
 def _legacy_wrap_key(box_sk: str) -> bytes:
@@ -151,7 +152,7 @@ def legacy_unwrap_pq(blob: str, box_sk: str) -> dict:
         d = json.loads(SecretBox(_legacy_wrap_key(box_sk)).decrypt(unb64(blob)))
         return {"kem_sk": d["kem_sk"], "dsa_seed": d["dsa_seed"], **pq_public_from_secret(d["kem_sk"], d["dsa_seed"])}
     except (NaclCryptoError, ValueError, KeyError) as e:
-        raise CryptoError("quantensichere Schlüssel lassen sich nicht entschlüsseln") from e
+        raise CryptoUserError("pq_crypto.unwrap_failed") from e
 
 
 def binding_payload(uid: str, box_pk: str, sign_pk: str, kem_pk: str, dsa_pk: str) -> bytes:
@@ -169,11 +170,11 @@ def make_binding(ident: dict, uid: str) -> str:
 def verify_binding(uid: str, pub: dict) -> None:
     """Raise CryptoError unless pub['pq_binding'] is a valid dual signature by pub's sign_pk/dsa_pk over its four keys."""
     if not has_pq(pub) or not pub.get("pq_binding"):
-        raise CryptoError("quantensichere Schlüssel fehlen oder sind nicht signiert")
+        raise CryptoUserError("pq_crypto.keys_missing_or_unsigned")
     try:
         sig = json.loads(pub["pq_binding"])
     except (ValueError, TypeError) as e:
-        raise CryptoError("Signatur der quantensicheren Schlüssel unlesbar") from e
+        raise CryptoUserError("pq_crypto.binding_unreadable") from e
     verify(binding_payload(uid, pub["box_pk"], pub["sign_pk"], pub["kem_pk"], pub["dsa_pk"]), sig, pub, "binding")
 
 
@@ -182,7 +183,7 @@ def seal(payload: bytes, recipient: dict, context: bytes) -> dict:
     """Seal a short secret (≤ 64 bytes, normally a 32-byte key) to recipient {box_pk, kem_pk}. context binds the use
     (e.g. b"team|<id>|<epoch>|<uid>"). Returns {v, alg, epk, ct, nonce, box} (base64)."""
     if len(payload) > 64:
-        raise ValueError("seal: nur kurze Geheimnisse (Schlüssel)")
+        raise UserError("pq_crypto.seal_short_only")
     rx = unb64(recipient["box_pk"])
     rk = unb64(recipient["kem_pk"])
     esk = PrivateKey.generate()
@@ -197,7 +198,7 @@ def seal(payload: bytes, recipient: dict, context: bytes) -> dict:
 
 def _seal_key(x_ss, k_ss, context, epk, ct, rx, rk) -> bytes:
     if x_ss == b"\0" * 32:
-        raise CryptoError("X25519: ungültiger öffentlicher Schlüssel")
+        raise CryptoUserError("pq_crypto.x25519_invalid")
     transcript = b"".join(_lp(p) for p in (_SEAL_LABEL, context, epk, ct, rx, rk))
     return hkdf(x_ss + k_ss, transcript, 32, salt=hashlib.sha256(_SEAL_LABEL).digest())
 
@@ -208,14 +209,14 @@ def open_sealed(sealed: dict, ident: dict, context: bytes) -> bytes:
     with a stale contact row) are opened with the older secrets in ident['kem_sk_prev'] – the transcript binds the ML-KEM
     public key, so a wrong key always fails the AEAD and the next one is tried."""
     if not isinstance(sealed, dict) or sealed.get("v") != SEAL_VERSION or sealed.get("alg") != KEM_ALG:
-        raise CryptoError("unbekanntes oder herabgestuftes Siegel-Format")
+        raise CryptoUserError("pq_crypto.seal_format")
     err = None
     for kem_sk in [ident.get("kem_sk")] + prev_kem(ident):
         try:
             return _open_with(sealed, ident["box_sk"], kem_sk, context)
         except CryptoError as e:
             err = err or e
-    raise err or CryptoError("Siegel ungültig")
+    raise err or CryptoUserError("pq_crypto.seal_invalid")
 
 
 def _open_with(sealed: dict, box_sk: str, kem_sk: str, context: bytes) -> bytes:
@@ -224,7 +225,7 @@ def _open_with(sealed: dict, box_sk: str, kem_sk: str, context: bytes) -> bytes:
         kem = mlkem.MLKEM768PrivateKey.from_seed_bytes(unb64(kem_sk))
         epk, ct = unb64(sealed["epk"]), unb64(sealed["ct"])
         if len(epk) != 32 or len(ct) != 1088:
-            raise CryptoError("Siegel beschädigt")
+            raise CryptoUserError("pq_crypto.seal_damaged")
         x_ss = sb.crypto_scalarmult(bytes(sk), epk)
         k_ss = kem.decapsulate(ct)        # implicit rejection: wrong ct gives a random secret → AEAD fails below
         rx, rk = bytes(sk.public_key), kem.public_key().public_bytes_raw()
@@ -234,16 +235,16 @@ def _open_with(sealed: dict, box_sk: str, kem_sk: str, context: bytes) -> bytes:
     except CryptoError:
         raise
     except (NaclCryptoError, ValueError, KeyError, TypeError) as e:
-        raise CryptoError("Siegel nicht für diesen Empfänger oder verändert") from e
+        raise CryptoUserError("pq_crypto.seal_not_for_recipient") from e
     except Exception as e:                      # noqa: BLE001 – libsodium/OpenSSL raise various types
-        raise CryptoError("Siegel ungültig") from e
+        raise CryptoUserError("pq_crypto.seal_invalid") from e
 
 
 # ---------------------------------------------------------------- dual signatures
 def _ctx(context: str) -> bytes:
     c = (_SIG_LABEL.decode() + "|" + context).encode()
     if len(c) > 255:
-        raise ValueError("Signatur-Kontext zu lang")
+        raise UserError("pq_crypto.context_too_long")
     return c
 
 
@@ -258,15 +259,15 @@ def sign(message: bytes, ident: dict, context: str) -> dict:
 def verify(message: bytes, sig: dict, pub: dict, context: str) -> None:
     """Raise CryptoError unless BOTH signatures are valid for pub {sign_pk, dsa_pk}."""
     if not isinstance(sig, dict) or sig.get("alg") != SIG_ALG or not sig.get("ed") or not sig.get("ml"):
-        raise CryptoError("Signatur unvollständig (beide Signaturen nötig)")
+        raise CryptoUserError("pq_crypto.signature_incomplete")
     if not pub.get("dsa_pk"):
-        raise CryptoError("quantensicherer Schlüssel des Absenders fehlt")
+        raise CryptoUserError("pq_crypto.sender_key_missing")
     c = _ctx(context)
     try:
         VerifyKey(unb64(pub["sign_pk"])).verify(_lp(c) + message, unb64(sig["ed"]))
     except (BadSignatureError, ValueError) as e:
-        raise CryptoError("klassische Signatur (Ed25519) ungültig") from e
+        raise CryptoUserError("pq_crypto.ed25519_invalid") from e
     try:
         mldsa.MLDSA65PublicKey.from_public_bytes(unb64(pub["dsa_pk"])).verify(unb64(sig["ml"]), message, c)
     except (InvalidSignature, ValueError) as e:
-        raise CryptoError("quantensichere Signatur (ML-DSA-65) ungültig") from e
+        raise CryptoUserError("pq_crypto.mldsa_invalid") from e

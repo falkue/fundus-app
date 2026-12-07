@@ -31,6 +31,8 @@ from pathlib import Path
 from fundus import cloud, team_crypto as tc, team_db as tdb
 from fundus import cloud_crypto as cc
 from fundus import pq_crypto as pq
+from fundus import i18n
+from fundus.i18n import UserError, UserLookupError, UserPermissionError
 
 LOCK_MINUTES = 30            # a lock expires 30 minutes after the last heartbeat (Falk 5.12.2026)
 LOCK_MAX_MINUTES = 120       # never more than 2 hours ahead
@@ -60,10 +62,21 @@ class TeamError(RuntimeError):
     """A team operation failed in a way the caller should show (German message)."""
 
 
-class LockedByTeam(TeamError):
+class TeamUserError(i18n.CodedError, TeamError):
+    """A TeamError with a stable code (0.3.8): the text comes from fundus/locales in the active language."""
+
+    def __init__(self, code: str, **vars):
+        self._init_coded(code, vars)
+        TeamError.__init__(self, self.text())
+
+
+class LockedByTeam(TeamUserError):
     def __init__(self, gid: str, email: str | None, since: str | None, expires: str | None):
         self.gid, self.email, self.since, self.expires = gid, email, since, expires
-        super().__init__(f"gesperrt von {email or 'einem Mitglied'} seit {_hm(since)} (läuft ab {_hm(expires)})")
+        if email:
+            super().__init__("team.locked_by", email=email, since=_hm(since), expires=_hm(expires))
+        else:
+            super().__init__("team.locked_by_member", since=_hm(since), expires=_hm(expires))
 
 
 # ---------------------------------------------------------------- helpers
@@ -114,7 +127,7 @@ def _ctx(store):
     cdir = cloud.cloud_dir(store)
     sess, ident = cloud._require(cdir)
     if not pq.has_pq(ident):
-        raise TeamError("Fundus Cloud ist noch nicht quantensicher eingerichtet – bitte einmal neu verbinden (Verwaltung)")
+        raise TeamUserError("team.cloud_not_pq")
     return cdir, sess, {**ident, "uid": sess.uid}
 
 
@@ -148,23 +161,22 @@ class _Peers:
             return self.cache[uid]
         email = self.emails.get(uid)
         if not email:
-            raise TeamError(f"Mitglied {uid} ist unbekannt (nicht in der Mitgliederliste)")
+            raise TeamUserError("team.member_unknown", uid=uid)
         c = self._contact(email)
         if c["uid"] != uid:
-            raise TeamError(f"{email}: Konto passt nicht zur Mitgliederliste")
+            raise TeamUserError("team.account_mismatch", email=email)
         self.cache[uid] = cloud.contact_pub(c)
         if not pq.has_pq(self.cache[uid]):
-            raise TeamError(f"{email} hat noch keine quantensicheren Schlüssel (muss Fundus Cloud neu verbinden)")
+            raise TeamUserError("team.member_no_pq", email=email)
         return self.cache[uid]
 
     def _contact(self, email: str) -> dict:
         d = cloud._directory(self.sess, email)
         if not d:
-            raise TeamError(f"{email} hat kein Fundus-Cloud-Konto (mehr)")
+            raise TeamUserError("team.no_account_anymore", email=email)
         c = cloud._trust(self.cdir, email, d)
         if c["key_changed_at"]:
-            raise TeamError(f"Der Schlüssel von {email} hat sich geändert (früher {c['fingerprint']}, jetzt "
-                            f"{c['new_fingerprint']}) – erst telefonisch prüfen und unter Verwaltung annehmen")
+            raise TeamUserError("team.key_changed", email=email, old=c['fingerprint'], new=c['new_fingerprint'])
         return c
 
 
@@ -172,7 +184,7 @@ class _Peers:
 def _team_doc(sess, team: str) -> tuple[dict, str]:
     d, ut = sess.get_doc(f"cloud_teams/{team}")
     if d is None:
-        raise LookupError(f"Team {team} gibt es nicht (mehr) oder du bist kein Mitglied")
+        raise UserLookupError("team.team_gone", team=team)
     return d, ut
 
 
@@ -186,7 +198,7 @@ def _open_team(store, team_id: str, need_member: bool = True):
     cdir, sess, ident = _ctx(store)
     d, ut = _team_doc(sess, team_id)
     if need_member and ident["uid"] not in (d.get("members") or []):
-        raise PermissionError("du bist (nicht mehr) Mitglied dieses Teams")
+        raise UserPermissionError("team.not_member")
     keys = _load_keys(cdir, team_id)
     mine = (d.get("keys") or {}).get(ident["uid"]) or {}
     changed = False
@@ -198,7 +210,7 @@ def _open_team(store, team_id: str, need_member: bool = True):
         _save_keys(cdir, team_id, keys)
     epoch = int(d.get("epoch") or 1)
     if epoch not in keys:
-        raise TeamError("der Projektschlüssel der aktuellen Epoche fehlt (Einladung noch nicht angenommen?)")
+        raise TeamUserError("team.epoch_key_missing_current")
     meta = _team_meta(keys[epoch], team_id, d)
     owner = d["owner_uid"]
     signed = list(meta.get("signed_members") or [])
@@ -208,23 +220,22 @@ def _open_team(store, team_id: str, need_member: bool = True):
     peers = _Peers(cdir, sess, ident, {**{owner: (meta.get("members") or {}).get(owner, {}).get("email")}, **emails})
     tc.verify_members(team_id, epoch, signed, peers.pub(owner), d.get("members_sig") or "")
     if owner not in signed:
-        raise TeamError("Mitgliederliste ohne Eigentümerin")
+        raise TeamUserError("team.members_no_owner")
     return cdir, sess, ident, d, ut, keys, meta, peers
 
 
 def _member_pub_for_invite(cdir, sess, email: str) -> dict:
     d = cloud._directory(sess, email)
     if not d:
-        raise LookupError(f"{email} hat kein Fundus-Cloud-Konto")
+        raise UserLookupError("team.no_account", email=email)
     c = cloud._trust(cdir, email, d)
     if c["key_changed_at"]:
-        raise PermissionError(f"Der Schlüssel von {email} hat sich geändert – erst prüfen und annehmen")
+        raise UserPermissionError("team.key_changed_invite", email=email)
     if not c["confirmed_at"]:
-        raise PermissionError(f"{email} ist noch nicht bestätigt – erst den Fingerabdruck telefonisch vergleichen "
-                              "(Verwaltung › Fundus Cloud › Kontakte)")
+        raise UserPermissionError("team.not_confirmed", email=email)
     pub = cloud.contact_pub(c)
     if not pq.has_pq(pub):
-        raise PermissionError(f"{email} hat noch keine quantensicheren Schlüssel – Fundus aktualisieren und neu verbinden")
+        raise UserPermissionError("team.invitee_no_pq", email=email)
     return {**pub, "email": email, "fingerprint": c["fingerprint"]}
 
 
@@ -281,7 +292,7 @@ def _write_json(path: Path, obj: dict) -> None:
 def _upload_version(sess, ident, key: bytes, team: str, gid: str, version: int, epoch: int, kind: str, plain: Path,
                     tmp: Path, extra: dict | None = None) -> dict:
     if plain.stat().st_size > MAX_VERSION_BYTES:
-        raise TeamError(f"Version zu gross ({plain.stat().st_size // 1_000_000} MB, höchstens 50 MB)")
+        raise TeamUserError("team.version_too_large", size=plain.stat().st_size // 1_000_000)
     enc = tmp / f"{gid}-v{version}.bin"
     hdr = tc.encrypt_version(plain, enc, key, ident, team=team, gid=gid, version=version, epoch=epoch, kind=kind, extra=extra)
     path = f"cloud_teams/{team}/{gid}/v{version}.bin"
@@ -305,9 +316,9 @@ def create(store, project: str, invite_emails=(), confirm_internal: bool = False
     from fundus import exhibits as ex, package, projects
     project = ex._slug(project or "")
     if not project or project not in projects.known(store):
-        raise LookupError(f"kein Projekt '{project}'")
+        raise UserLookupError("team.no_project", project=project)
     if tdb.team_for_project(store, project):
-        raise ValueError(f"Projekt '{project}' wird schon gemeinsam bearbeitet")
+        raise UserError("team.already_shared", project=project)
     cdir, sess, ident = _ctx(store)
     invitees = [_member_pub_for_invite(cdir, sess, cc.norm_email(e)) for e in dict.fromkeys(invite_emails or [])]
     rep = package.internal_report(store, [f"project:{project}"])
@@ -394,7 +405,7 @@ def invite(store, team_id: str, emails, actor: str | None = None) -> dict:
     """Invite further confirmed contacts (owner only). New members get every epoch key."""
     cdir, sess, ident, d, ut, keys, meta, peers = _open_team(store, team_id)
     if d["owner_uid"] != ident["uid"]:
-        raise PermissionError("nur die Eigentümerin des Teams lädt ein")
+        raise UserPermissionError("team.owner_invites")
     out = []
     for e in dict.fromkeys(emails or []):
         p = _member_pub_for_invite(cdir, sess, cc.norm_email(e))
@@ -429,7 +440,7 @@ def invitations(store) -> dict:
                 tdb.add_team(store, inv["team"], f"team-{inv['team'][:8].lower()}", inv["from_uid"], role="member",
                              state="invited", invited_by=inv["from_email"], inviter_fingerprint=c["fingerprint"])
         except (cc.CryptoError, TeamError, LookupError, KeyError, ValueError) as e:
-            item["error"] = f"Einladung ungültig: {e}"
+            item["error"] = i18n.tr("team.invitation_invalid", error=e)
         out.append(item)
     return {"invitations": out}
 
@@ -441,18 +452,18 @@ def accept(store, team_id: str, project: str | None = None, actor: str | None = 
     cdir, sess, ident = _ctx(store)
     inv, _ = sess.get_doc(f"cloud_team_invites/{team_id}_{ident['uid']}")
     if not inv or inv.get("state") != "open":
-        raise LookupError("keine offene Einladung für dieses Team")
+        raise UserLookupError("team.no_open_invitation")
     peers = _Peers(cdir, sess, ident, {inv["from_uid"]: cc.norm_email(inv["from_email"])})
     owner = peers.pub(inv["from_uid"])
     keys = {int(ep): tc.open_project_key(s, ident, team_id, int(ep)) for ep, s in inv["sealed"].items()}
     d, ut = _team_doc(sess, team_id)
     epoch = int(d["epoch"])
     if epoch not in keys or int(inv["epoch"]) != epoch:
-        raise TeamError("die Einladung ist veraltet (neue Epoche) – bitte neu einladen lassen")
+        raise TeamUserError("team.invitation_outdated")
     meta = _team_meta(keys[epoch], team_id, d)
     tc.verify_invite(team_id, owner, ident["uid"], epoch, meta.get("title"), inv["sig"])
     if d["owner_uid"] != inv["from_uid"]:
-        raise TeamError("die Einladung stammt nicht von der Eigentümerin des Teams")
+        raise TeamUserError("team.invitation_not_owner")
     tc.verify_members(team_id, epoch, meta.get("signed_members") or [], owner, d.get("members_sig") or "")
     if ident["uid"] not in d.get("members", []):
         new_keys = {**(d.get("keys") or {}), ident["uid"]: dict(inv["sealed"])}
@@ -545,17 +556,17 @@ def remove_member(store, team_id: str, email: str, confirm: bool = False, actor:
     for the remaining members; the removed person's locks become free; what they loaded stays with them."""
     cdir, sess, ident, d, ut, keys, meta, peers = _open_team_owner_tolerant(store, team_id)
     if d["owner_uid"] != ident["uid"]:
-        raise PermissionError("nur die Eigentümerin entfernt Mitglieder")
+        raise UserPermissionError("team.owner_removes")
     email = cc.norm_email(email)
     uid = next((u for u, m in (meta.get("members") or {}).items() if cc.norm_email(m.get("email") or "x@x") == email), None)
     if not uid or uid not in d.get("members", []):
-        raise LookupError(f"{email} ist kein Mitglied")
+        raise UserLookupError("team.not_a_member", email=email)
     if uid == ident["uid"]:
-        raise ValueError("die Eigentümerin kann sich nicht selbst entfernen")
+        raise UserError("team.owner_cannot_leave")
     locks = [i["gid"] for i in tdb.items(store, team_id) if i.get("lock_uid") == uid]
     if not confirm:
         return {"preview": True, "team": team_id, "remove": email, "new_epoch": int(d["epoch"]) + 1, "their_locks": len(locks),
-                "note": "nur auf ausdrückliche Anweisung eines Menschen mit confirm=True"}
+                "note": i18n.tr("team.remove_confirm_note")}
     ep = int(d["epoch"]) + 1
     key = tc.new_project_key()
     remaining = [u for u in d["members"] if u != uid]
@@ -597,7 +608,7 @@ def _put_lock(sess, team: str, gid: str, lock: dict | None, update_time: str | N
 def _item_for(store, gid: str) -> dict:
     it = tdb.item_for_gid(store, gid)
     if not it:
-        raise LookupError(f"{gid} gehört zu keinem gemeinsamen Projekt")
+        raise UserLookupError("team.gid_not_shared", gid=gid)
     return it
 
 
@@ -617,7 +628,7 @@ def checkout(store, ref, actor: str | None = None) -> dict:
     it = _item_for(store, gid)
     team = it["team"]
     if it["local_state"] == "new":
-        return {"gid": gid, "status": "new", "note": "neue Folie – wird beim ersten Einchecken ins Register aufgenommen"}
+        return {"gid": gid, "status": "new", "note": i18n.tr("team.new_slide_note")}
     cdir, sess, ident, d, ut, keys, meta, peers = _open_team(store, team)
     doc, dut = sess.get_doc(f"cloud_teams/{team}/items/{gid}")
     if doc is None:
@@ -656,7 +667,7 @@ def heartbeat(store, ref) -> dict:
     lock = (doc or {}).get("lock")
     if not lock or lock.get("uid") != ident["uid"]:
         tdb.upsert_item(store, it["team"], gid, it["kind"], local_state="draft" if it["local_state"] == "checked_out" else it["local_state"])
-        raise TeamError("die Sperre gehört nicht (mehr) dir – die Änderungen bleiben als Entwurf")
+        raise TeamUserError("team.lock_lost")
     exp = _utc() + timedelta(minutes=LOCK_MINUTES)
     new = {**lock, "expires": exp}
     _put_lock(sess, it["team"], gid, new, update_time=dut)
@@ -698,7 +709,7 @@ def release_expired(store, team_id: str, refs=None, confirm: bool = False, actor
                       "expired": _iso(lock.get("expires"))})
     if not confirm:
         return {"team": team_id, "expired": found, "preview": True,
-                "note": "abgelaufene Sperren lösen nur auf ausdrückliche Anweisung eines Menschen (confirm=True)"}
+                "note": i18n.tr("team.release_expired_note")}
     done = []
     for f in found:
         try:
@@ -730,7 +741,7 @@ def checkin(store, ref, actor: str | None = None) -> dict:
         if doc is None:                          # new item
             if it["kind"] == "slide":
                 if eid is None:
-                    raise LookupError("die Folie gibt es lokal nicht")
+                    raise UserLookupError("team.slide_not_local")
                 _new_item(store, sess, ident, team, key, epoch, gid, "slide", tmp, eid=eid)
             else:
                 _new_item(store, sess, ident, team, key, epoch, gid, it["kind"], tmp, json_obj=_local_json(store, it))
@@ -743,7 +754,7 @@ def checkin(store, ref, actor: str | None = None) -> dict:
         if not mine:
             if int(head.get("version") or 0) != int(it["version"] or 0):
                 return _checkin_as_copy(store, it, eid, actor, ident) if it["kind"] == "slide" else \
-                    {"gid": gid, "status": "conflict", "note": "Kopf hat sich geändert – erst abgleichen"}
+                    {"gid": gid, "status": "conflict", "note": i18n.tr("team.head_changed_note")}
             if lock and not _expired(lock) and lock.get("uid") in d.get("members", []):
                 raise LockedByTeam(gid, lock.get("email"), _iso(lock.get("since")), _iso(lock.get("expires")))
             checkout(store, gid, actor=actor)    # free and unchanged: take the lock, then check in
@@ -833,7 +844,7 @@ def _local_id(store, it) -> int | None:
 def _team_project(store, team: str) -> str:
     t = tdb.get_team(store, team)
     if not t:
-        raise LookupError(f"Team {team} ist hier nicht bekannt")
+        raise UserLookupError("team.team_unknown_here", team=team)
     return t["project"]
 
 
@@ -847,7 +858,7 @@ def _local_json(store, it) -> dict:
         for dk in store.db.execute("SELECT * FROM exhibit_sequence WHERE project = ?", (project,)):
             if _scoped_gid(it["team"], "deck", dk["name"]) == it["gid"]:
                 return _deck_payload(store, dk)
-    raise LookupError(f"{it['kind']} {it['gid']} gibt es lokal nicht")
+    raise UserLookupError("team.item_not_local", kind=it['kind'], gid=it['gid'])
 
 
 # ---------------------------------------------------------------- sync
@@ -924,14 +935,14 @@ def _apply_item(store, sess, ident, team, gid, doc, keys, peers, actor) -> dict:
     author = _verify_head(team, gid, head, peers)
     ep = int(head["epoch"])
     if ep not in keys:
-        raise TeamError(f"Schlüssel der Epoche {ep} fehlt")
+        raise TeamUserError("team.epoch_key_missing", ep=ep)
     tmp = Path(tempfile.mkdtemp(prefix="team-sync-"))
     try:
         enc, plain = tmp / "v.bin", tmp / "v.plain"
         sess.download(head["path"], enc)
         hdr = tc.decrypt_version(enc, plain, keys[ep], author, team=team, gid=gid, version=int(head["version"]), epoch=ep)
         if hdr.get("kind") != kind:
-            raise cc.CryptoError("Art des Eintrags passt nicht zum Register")
+            raise cc.CryptoUserError("team.kind_mismatch")
         content = hdr.get("content_hash")
         it = tdb.get_item(store, team, gid)
         local_state = (it or {}).get("local_state") or "clean"
@@ -1023,7 +1034,7 @@ def _apply_deck(store, team: str, project: str, obj: dict, actor) -> dict:
         if row:
             ids.append(row["id"])
     if not ids:
-        return {"deck": obj.get("name"), "skipped": "keine der Folien ist hier"}
+        return {"deck": obj.get("name"), "skipped": i18n.tr("team.no_slides_here")}
     refs = [str(i) for i in ids]
     res = decks.set_sequence(store, project, obj["name"], refs, title=obj.get("title"), register=False,
                              actor=_actor(store, actor) if actor else "team")

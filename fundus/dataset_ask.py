@@ -18,6 +18,7 @@ import time
 from collections import OrderedDict
 
 from fundus import datasets as ds
+from fundus.i18n import UserError
 from fundus.store import Store
 
 MAX_CANDIDATES = 30
@@ -150,7 +151,7 @@ def _ask(store: Store, question: str, include_internal: bool = False, project: s
     related, candidates, model, seconds, cached}. Takes 20 s – 2 min on the Spark (local model)."""
     question = (question or "").strip()
     if len(question) < 3:
-        raise ValueError("question: a free-text question, e.g. 'Haben wir Jobpostings zum Marketing?'")
+        raise UserError("dataset_ask.question_needed")
     rows = _visible_rows(store, include_internal, project, visible_project)
     fp = (len(rows), max((d["updated_at"] or "" for d in rows.values()), default=""), max(rows, default=0))
     key = (_norm(question), bool(include_internal), project or "", visible_project or "", fp)

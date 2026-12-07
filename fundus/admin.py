@@ -27,7 +27,8 @@ import urllib.request
 from pathlib import Path
 
 import fundus.log
-from fundus import config
+from fundus import config, i18n
+from fundus.i18n import UserError
 
 log = fundus.log.get(__name__)
 
@@ -35,72 +36,72 @@ STARTED = time.time()
 _restart_needed: set[str] = set()     # keys saved since the server started that only apply after a restart
 
 # Field kinds: text, url, int, bool, select, secret. "restart": applies only after `systemctl --user restart fundus-mcp`.
-_API_OPTIONS = [("openai", "OpenAI-kompatibel (vLLM, LM Studio, llama.cpp)"), ("ollama", "Ollama")]
-_AUTH_OPTIONS = [("auto", "Automatisch (Dienstkonto → API-Schlüssel → gcloud)"), ("api_key", "API-Schlüssel"),
-                 ("service_account", "Dienstkonto-Schlüsseldatei (Vertex AI)"), ("gcloud", "gcloud-Anmeldung (Vertex AI)")]
-_MODULE_OPTIONS = [("auto", "Automatisch"), ("on", "Immer zeigen"), ("off", "Ausblenden")]
-_BACKEND_OPTIONS = [("gemini", "Google AI Studio (Gemini API)"), ("vertex", "Vertex AI Express")]
+# Texts (0.3.8): group title/lede, field label/help/warn/placeholder and option labels are lazy texts with the codes
+# admin.group.<id>.<title|lede>, admin.field.<key>.<label|help|warn|placeholder>, admin.option.<set>.<value> in
+# fundus/locales/<lang>.json; view() renders them in the language of the request. Keys and option values are data.
+_L = i18n.lazy
+
+
+def _opts(name: str, values: tuple) -> list:
+    return [(v, _L(f"admin.option.{name}.{v}")) for v in values]
+
+
+def _field(key: str, kind: str, help: bool = False, warn: bool = False, placeholder: bool | str = False, **extra) -> dict:
+    """One settings field: the label always, help/warn/placeholder when flagged, all as lazy texts by the key. A
+    placeholder given as a string is a technical example (URL, model ids) and stays as it is in every language."""
+    f = {"key": key, "label": _L(f"admin.field.{key}.label"), "kind": kind, **extra}
+    if isinstance(placeholder, str):
+        f["placeholder"] = placeholder
+    for name, on in (("help", help), ("warn", warn), ("placeholder", placeholder is True)):
+        if on:
+            f[name] = _L(f"admin.field.{key}.{name}")
+    return f
+
+
+def _group(gid: str, fields: list) -> dict:
+    return {"id": gid, "title": _L(f"admin.group.{gid}.title"), "lede": _L(f"admin.group.{gid}.lede"), "fields": fields}
+
+
+_API_OPTIONS = _opts("api", ("openai", "ollama"))
+_AUTH_OPTIONS = _opts("auth", ("auto", "api_key", "service_account", "gcloud"))
+_MODULE_OPTIONS = _opts("module", ("auto", "on", "off"))
+_BACKEND_OPTIONS = _opts("backend", ("gemini", "vertex"))
 
 GROUPS = [
-    {"id": "general", "title": "Allgemein", "lede": "Name und Adresse dieser Fundus-Installation.", "fields": [
-        {"key": "site_label", "label": "Name der Installation", "kind": "text", "restart": True,
-         "help": "Erscheint in Statistik und MCP-Hinweisen, z. B. „Spark (Hero)“."},
-        {"key": "public_url", "label": "Öffentliche Adresse", "kind": "url", "restart": True,
-         "help": "Basis für Links in Antworten (Portal, Folien, Fotos, Datensätze). Leer: die Adresse, an der der Server lauscht."},
-        {"key": "module_research", "label": "Modul Forschung", "kind": "select", "options": _MODULE_OPTIONS,
-         "help": "Forschungsregister (Hypothesen, Findings). Automatisch: sichtbar, sobald es Einträge gibt."},
-        {"key": "module_media", "label": "Modul Mediathek", "kind": "select", "options": _MODULE_OPTIONS,
-         "help": "Fotos und Videos der Feldforschung. Automatisch: sichtbar, sobald Medien importiert sind."},
-        {"key": "module_cloud", "label": "Modul Fundus Cloud", "kind": "select", "options": _MODULE_OPTIONS,
-         "help": "Foliensätze verschlüsselt mit anderen Fundus-Installationen austauschen. Automatisch: sichtbar, sobald verbunden."},
-        {"key": "module_app", "label": "Modul iPhone-App", "kind": "select", "options": _MODULE_OPTIONS,
-         "help": "Schnittstelle für die iPhone-App (Geräte-Schlüssel unter Verwaltung → Geräte). Automatisch: an, sobald ein Gerät angelegt ist."},
-    ]},
-    {"id": "llm", "title": "Sprachmodell", "lede": "Sprach-, Bild- und Embedding-Modell für Beschreibungen, Fragen, "
-     "Verschlagwortung und semantische Suche – lokal (vLLM, Ollama, LM Studio) oder bei einem externen Anbieter mit "
-     "API-Schlüssel (OpenAI-kompatibel). Ohne Modell ausschalten: Fundus arbeitet dann mit Volltextsuche. Änderungen gelten "
-     "sofort, auch für laufende Hintergrundjobs.", "fields": [
-        {"key": "llm_enabled", "label": "Sprachmodell verwenden", "kind": "bool",
-         "help": "Aus: Volltextsuche statt semantischer Suche; Datensätze und Fotos bleiben unbeschrieben."},
-        {"key": "llm_api", "label": "Schnittstelle", "kind": "select", "options": _API_OPTIONS},
-        {"key": "llm_url", "label": "Server (Chat und Bilder)", "kind": "url", "placeholder": "http://127.0.0.1:8001/v1"},
-        {"key": "llm_embed_url", "label": "Server für Embeddings", "kind": "url", "placeholder": "leer = wie oben",
-         "help": "Nur nötig, wenn Embeddings auf einem anderen Port laufen (vLLM)."},
-        {"key": "llm_api_key", "label": "API-Schlüssel", "kind": "secret",
-         "help": "Für externe Anbieter (OpenAI u. a.) oder Server, die einen Bearer-Token verlangen."},
-        {"key": "llm_model_text", "label": "Textmodell", "kind": "text", "models": True},
-        {"key": "llm_model_vision", "label": "Bildmodell", "kind": "text", "models": True,
-         "help": "Muss Bilder annehmen (Fotos und Videos der Mediathek)."},
-        {"key": "llm_model_embed", "label": "Embedding-Modell", "kind": "text", "models": True, "warn":
-         "Ein anderes Embedding-Modell braucht eine Neuberechnung der Vektoren (fundus embed … --activate), sonst findet die semantische Suche nichts."},
-        {"key": "llm_embed_dim", "label": "Gespeicherte Embedding-Dimension", "kind": "int", "min": 64, "max": 8192, "warn":
-         "Eine andere Dimension braucht eine Neuberechnung der Vektoren."},
-        {"key": "llm_num_ctx", "label": "Kontextfenster (nur Ollama)", "kind": "int", "min": 2048, "max": 1048576},
-        {"key": "llm_no_think", "label": "Nachdenken ausschalten", "kind": "bool",
-         "help": "Sendet enable_thinking = false (Qwen3 auf vLLM) – sonst verbraucht das Nachdenken die Tokens."},
-        {"key": "llm_priority_interactive", "label": "Priorität: Suchen und Fragen", "kind": "int", "min": -100, "max": 100,
-         "optional": True, "help": "Nur vLLM mit --scheduling-policy priority, kleiner = wichtiger. Gilt für Suchanfragen, "
-         "Gruppierung der Foliensuche und Fragen an Datensätze. Leer: wie Hintergrund."},
-        {"key": "llm_priority", "label": "Priorität: Hintergrund", "kind": "int", "min": -100, "max": 100, "optional": True,
-         "help": "Beschreibungen, Verschlagwortung von Fotos, Embeddings des Archivs. Leer: nicht senden (zählt bei vLLM als 0)."},
-    ]},
-    {"id": "gemini", "title": "Gemini", "lede": "Prüfungen von Folien durch Gemini (Prüfschleife). Mit einem API-Schlüssel "
-     "aus Google AI Studio geht es ohne Google-Cloud-Projekt; Vertex AI braucht Dienstkonto oder gcloud.", "fields": [
-        {"key": "vertex_enabled", "label": "Gemini verwenden", "kind": "bool",
-         "help": "Aus: keine Gemini-Prüfungen; die Knöpfe „Mit Gemini prüfen“ verschwinden. Prüfungen durch Personen gehen weiter."},
-        {"key": "vertex_auth", "label": "Anmeldung", "kind": "select", "options": _AUTH_OPTIONS},
-        {"key": "vertex_api_key", "label": "API-Schlüssel", "kind": "secret",
-         "help": "Wird nur auf diesem Rechner gespeichert (secrets.json, nur für dich lesbar) und als Header gesendet."},
-        {"key": "vertex_api_backend", "label": "API-Schlüssel gehört zu", "kind": "select", "options": _BACKEND_OPTIONS},
-        {"key": "vertex_project", "label": "Google-Cloud-Projekt (Vertex AI)", "kind": "text", "pattern": r"[a-z][a-z0-9-]{4,29}"},
-        {"key": "vertex_location", "label": "Region (Vertex AI)", "kind": "text", "placeholder": "global", "pattern": r"[a-z0-9-]{1,40}",
-         "help": "Die neuesten Modelle gibt es nur am globalen Endpunkt."},
-        {"key": "vertex_key_file", "label": "Dienstkonto-Schlüsseldatei", "kind": "text", "path": True,
-         "help": "Pfad auf diesem Rechner. Der Inhalt wird nie angezeigt."},
-        {"key": "vertex_models", "label": "Modelle", "kind": "text", "placeholder": "gemini-4-argon=Gemini 4; gemini-3.8-flash=Flash",
-         "help": "„id=Bezeichnung; …“ – das erste ist das Standardmodell. Leer: eingebaute Liste."},
-        {"key": "vertex_workers", "label": "Folien gleichzeitig prüfen", "kind": "int", "min": 1, "max": 16},
-    ]},
+    _group("general", [
+        _field("site_label", "text", restart=True, help=True),
+        _field("public_url", "url", restart=True, help=True),
+        _field("module_research", "select", options=_MODULE_OPTIONS, help=True),
+        _field("module_media", "select", options=_MODULE_OPTIONS, help=True),
+        _field("module_cloud", "select", options=_MODULE_OPTIONS, help=True),
+        _field("module_app", "select", options=_MODULE_OPTIONS, help=True),
+    ]),
+    _group("llm", [
+        _field("llm_enabled", "bool", help=True),
+        _field("llm_api", "select", options=_API_OPTIONS),
+        _field("llm_url", "url", placeholder="http://127.0.0.1:8001/v1"),
+        _field("llm_embed_url", "url", placeholder=True, help=True),
+        _field("llm_api_key", "secret", help=True),
+        _field("llm_model_text", "text", models=True),
+        _field("llm_model_vision", "text", models=True, help=True),
+        _field("llm_model_embed", "text", models=True, warn=True),
+        _field("llm_embed_dim", "int", min=64, max=8192, warn=True),
+        _field("llm_num_ctx", "int", min=2048, max=1048576),
+        _field("llm_no_think", "bool", help=True),
+        _field("llm_priority_interactive", "int", min=-100, max=100, optional=True, help=True),
+        _field("llm_priority", "int", min=-100, max=100, optional=True, help=True),
+    ]),
+    _group("gemini", [
+        _field("vertex_enabled", "bool", help=True),
+        _field("vertex_auth", "select", options=_AUTH_OPTIONS),
+        _field("vertex_api_key", "secret", help=True),
+        _field("vertex_api_backend", "select", options=_BACKEND_OPTIONS),
+        _field("vertex_project", "text", pattern=r"[a-z][a-z0-9-]{4,29}"),
+        _field("vertex_location", "text", placeholder="global", pattern=r"[a-z0-9-]{1,40}", help=True),
+        _field("vertex_key_file", "text", path=True, help=True),
+        _field("vertex_models", "text", placeholder="gemini-4-argon=Gemini 4; gemini-3.8-flash=Flash", help=True),
+        _field("vertex_workers", "int", min=1, max=16),
+    ]),
 ]
 FIELDS = {f["key"]: f for g in GROUPS for f in g["fields"]}
 GENERAL_ENV = {"site_label": ("FUNDUS_SITE_LABEL",), "public_url": ("FUNDUS_PUBLIC_URL",)}
@@ -155,9 +156,9 @@ def view() -> dict:
         fields = []
         for f in g["fields"]:
             value, origin = _current(f["key"])
-            row = {k: v for k, v in f.items() if k != "options"}
+            row = i18n.resolve({k: v for k, v in f.items() if k != "options"})
             if f.get("options"):
-                row["options"] = [{"value": v, "label": lbl} for v, lbl in f["options"]]
+                row["options"] = [{"value": v, "label": str(lbl)} for v, lbl in f["options"]]
             row.update(origin=origin, locked=origin.startswith("env:"))
             if f["kind"] == "secret":
                 row["is_set"] = value not in (None, "")
@@ -168,7 +169,7 @@ def view() -> dict:
             if f.get("path") and row.get("value"):
                 row["exists"] = Path(str(row["value"])).expanduser().is_file()
             fields.append(row)
-        groups.append({k: v for k, v in g.items() if k != "fields"} | {"fields": fields})
+        groups.append(i18n.resolve({k: v for k, v in g.items() if k != "fields"}) | {"fields": fields})
     return {"groups": groups, "restart_needed": sorted(_restart_needed),
             "config_file": config.display_path(config.writable_config_file()),
             "secrets_file": config.display_path(config.secrets_file())}
@@ -176,7 +177,8 @@ def view() -> dict:
 
 # ---------------------------------------------------------------- validate and save
 def _clean(f: dict, raw):
-    """Validated value to store, or None = remove (back to the default). Raises ValueError with a German message."""
+    """Validated value to store, or None = remove (back to the default). Raises UserError (a ValueError) with a text in
+    the language of the request."""
     k, label = f["kind"], f["label"]
     if raw is None or (isinstance(raw, str) and not raw.strip() and k != "bool"):
         return None
@@ -186,20 +188,20 @@ def _clean(f: dict, raw):
         try:
             v = int(str(raw).strip())
         except ValueError:
-            raise ValueError(f"{label}: ganze Zahl erwartet") from None
+            raise UserError("admin.not_an_integer", label=label) from None
         if not f.get("min", -10**9) <= v <= f.get("max", 10**9):
-            raise ValueError(f"{label}: zwischen {f.get('min')} und {f.get('max')}")
+            raise UserError("admin.out_of_range", label=label, min=f.get("min"), max=f.get("max"))
         return v
     v = str(raw).strip()
     if len(v) > 4096 or "\n" in v or "\r" in v:
-        raise ValueError(f"{label}: ungültiger Wert")
+        raise UserError("admin.invalid_value", label=label)
     if k == "select" and v not in {o for o, _ in f["options"]}:
-        raise ValueError(f"{label}: unbekannte Auswahl „{v}“")
+        raise UserError("admin.unknown_choice", label=label, value=v)
     if f.get("pattern") and not re.fullmatch(f["pattern"], v):     # e.g. the Vertex region goes into a host name
-        raise ValueError(f"{label}: ungültiger Wert")
+        raise UserError("admin.invalid_value", label=label)
     if k == "url":
         if not v.startswith(("http://", "https://")) or " " in v:
-            raise ValueError(f"{label}: Adresse mit http:// oder https:// erwartet")
+            raise UserError("admin.url_expected", label=label)
         v = v.rstrip("/")
     return v
 
@@ -233,9 +235,9 @@ def _read_raw(p: Path) -> dict:
     except FileNotFoundError:
         return {}
     except (OSError, ValueError) as e:
-        raise ValueError(f"{config.display_path(p)} ist nicht lesbar ({type(e).__name__}) – bitte von Hand prüfen") from None
+        raise UserError("admin.file_unreadable", path=config.display_path(p), error=type(e).__name__) from None
     if not isinstance(d, dict):
-        raise ValueError(f"{config.display_path(p)} enthält kein JSON-Objekt")
+        raise UserError("admin.file_not_object", path=config.display_path(p))
     return d
 
 
@@ -243,14 +245,14 @@ def save(changes: dict, store=None) -> dict:
     """Save {key: value}. Empty/None removes the key (back to the default; for a secret: delete the key). Locked
     (environment) and unknown keys are refused. Returns view() plus `changed` (keys) and `restart` (keys that need one)."""
     if not isinstance(changes, dict) or not changes:
-        raise ValueError("keine Änderungen")
+        raise UserError("admin.no_changes")
     cleaned = {}
     for key, raw in changes.items():
         f = FIELDS.get(key)
         if not f:
-            raise ValueError(f"unbekannte Einstellung „{key}“")
+            raise UserError("admin.unknown_setting", key=key)
         if _current(key)[1].startswith("env:"):
-            raise ValueError(f"{f['label']}: per Umgebungsvariable gesetzt ({_current(key)[1][4:]}) – hier nicht änderbar")
+            raise UserError("admin.env_locked", label=f["label"], env=_current(key)[1][4:])
         cleaned[key] = _clean(f, raw)
     cfg_path, sec_path = config.writable_config_file(), config.secrets_file()
     cfg, sec = _read_raw(cfg_path), _read_raw(sec_path)
@@ -343,20 +345,22 @@ def test_llm(draft: dict | None = None, vision: bool = False) -> dict:
 
     def endpoint():
         served.extend(models_at(s["url"]))
-        return True, f"{len(served)} Modell(e): {', '.join(served[:6])}{' …' if len(served) > 6 else ''}", None
-    _step(steps, "endpoint", f"Server erreichbar ({s['url']})", endpoint)
+        return True, i18n.tr("admin.test.models_found", n=len(served), models=", ".join(served[:6]),
+                             more=" …" if len(served) > 6 else ""), None
+    _step(steps, "endpoint", i18n.tr("admin.test.endpoint", url=s["url"]), endpoint)
     if not steps[-1]["ok"]:
         return {"ok": False, "steps": steps, "served": [], "settings": _public(s)}
     if is_oa and s["embed_url"] != s["url"]:
         def emb_endpoint():
             more = models_at(s["embed_url"])
             served.extend(more)
-            return True, f"{len(more)} Modell(e): {', '.join(more[:6])}", None
-        _step(steps, "embed_endpoint", f"Embedding-Server erreichbar ({s['embed_url']})", emb_endpoint)
-    for role, label in (("model_text", "Textmodell"), ("model_vision", "Bildmodell"), ("model_embed", "Embedding-Modell")):
+            return True, i18n.tr("admin.test.models_found", n=len(more), models=", ".join(more[:6]), more=""), None
+        _step(steps, "embed_endpoint", i18n.tr("admin.test.embed_endpoint", url=s["embed_url"]), emb_endpoint)
+    for role in ("model_text", "model_vision", "model_embed"):
         name = s[role]
-        _step(steps, f"{role}_listed", f"{label} „{name}“ angeboten",
-              lambda name=name: (llm._have(name, served), "ja" if llm._have(name, served) else "nicht in der Liste des Servers", None))
+        _step(steps, f"{role}_listed", i18n.tr("admin.test.model_listed", label=FIELDS[f"llm_{role}"]["label"], name=name),
+              lambda name=name: (llm._have(name, served), i18n.tr("admin.test.yes") if llm._have(name, served)
+                                 else i18n.tr("admin.test.not_listed"), None))
 
     def text():
         schema = {"type": "object", "properties": {"capital": {"type": "string"}}, "required": ["capital"]}
@@ -369,8 +373,8 @@ def test_llm(draft: dict | None = None, vision: bool = False) -> dict:
                                                   "think": False, "options": {"temperature": 0, "num_predict": 200}}, 120, s)
             ans = json.loads(r["message"]["content"])
         ok = isinstance(ans, dict) and "paris" in str(ans.get("capital", "")).lower()
-        return ok, f"Antwort: {json.dumps(ans, ensure_ascii=False)[:120]}", None
-    _step(steps, "text", "Textmodell antwortet mit JSON", text)
+        return ok, i18n.tr("admin.test.answer", answer=json.dumps(ans, ensure_ascii=False)[:120]), None
+    _step(steps, "text", i18n.tr("admin.test.text"), text)
 
     def embedding():
         if is_oa:
@@ -380,9 +384,9 @@ def test_llm(draft: dict | None = None, vision: bool = False) -> dict:
                             60, s).get("embeddings") or [[]])[0]
         n = len(vec or [])
         ok = n >= int(s["embed_dim"])
-        return ok, (f"{n} Dimensionen (gespeichert: {min(n, int(s['embed_dim']))})" if ok else
-                    f"Modell liefert {n} Dimensionen, eingestellt sind {s['embed_dim']}"), None
-    _step(steps, "embed", "Embedding-Modell liefert Vektoren", embedding)
+        return ok, (i18n.tr("admin.test.dimensions", n=n, stored=min(n, int(s["embed_dim"]))) if ok else
+                    i18n.tr("admin.test.dimensions_mismatch", n=n, dim=s["embed_dim"])), None
+    _step(steps, "embed", i18n.tr("admin.test.embed"), embedding)
     if vision:
         def image():
             prompt = 'Which colour is the square in the middle of this picture? Answer with JSON: {"colour": "…"}'
@@ -398,8 +402,9 @@ def test_llm(draft: dict | None = None, vision: bool = False) -> dict:
                 ans = json.loads(r["message"]["content"])
             colour = str((ans or {}).get("colour", "")).lower() if isinstance(ans, dict) else ""
             ok = "red" in colour or "rot" in colour
-            return ok, f"Antwort: {json.dumps(ans, ensure_ascii=False)[:120]}" + ("" if ok else " – rotes Quadrat nicht erkannt"), None
-        _step(steps, "vision", "Bildmodell erkennt ein Testbild", image)
+            return ok, i18n.tr("admin.test.answer" if ok else "admin.test.answer_no_red",
+                               answer=json.dumps(ans, ensure_ascii=False)[:120]), None
+        _step(steps, "vision", i18n.tr("admin.test.vision"), image)
     return {"ok": all(x["ok"] for x in steps), "steps": steps, "served": sorted({m for m in served if m}),
             "settings": _public(s)}
 
@@ -433,17 +438,18 @@ def test_gemini(draft: dict | None = None) -> dict:
     def sign_in():
         if auth == "api_key":
             if not key:
-                return False, "kein API-Schlüssel hinterlegt", None
+                return False, i18n.tr("admin.test.no_api_key"), None
             headers["x-goog-api-key"] = key
-            return True, "API-Schlüssel vorhanden (" + ("Google AI Studio" if vx["api_backend"] == "gemini" else "Vertex AI Express") + ")", None
+            backend = "Google AI Studio" if vx["api_backend"] == "gemini" else "Vertex AI Express"
+            return True, i18n.tr("admin.test.api_key_present", backend=backend), None
         if auth == "service_account":
             if not os.path.isfile(key_file):
-                return False, f"keine Schlüsseldatei unter {config.display_path(Path(key_file))}", None
+                return False, i18n.tr("admin.test.no_key_file", path=config.display_path(Path(key_file))), None
             headers["Authorization"] = "Bearer " + gemini._sa_token(key_file)[0]
-            return True, f"Dienstkonto ({config.display_path(Path(key_file))}) – Token erhalten", None
+            return True, i18n.tr("admin.test.service_account_token", path=config.display_path(Path(key_file))), None
         headers["Authorization"] = "Bearer " + gemini._gcloud_token()
-        return True, "gcloud-Anmeldung – Token erhalten", None
-    _step(steps, "credentials", "Anmeldung", sign_in)
+        return True, i18n.tr("admin.test.gcloud_token"), None
+    _step(steps, "credentials", i18n.tr("admin.test.credentials"), sign_in)
     if not steps[-1]["ok"]:
         return {"ok": False, "steps": steps, **extra}
     if auth == "api_key" and vx["api_backend"] == "gemini":
@@ -453,8 +459,9 @@ def test_gemini(draft: dict | None = None) -> dict:
                 names = {m.get("name", "").split("/", 1)[-1] for m in json.load(r).get("models", [])}
             missing = [m for m in model_ids if m not in names]
             extra["served"] = sorted(n for n in names if n.startswith("gemini"))
-            return not missing, ("alle Modelle verfügbar" if not missing else f"nicht verfügbar: {', '.join(missing)}"), None
-        _step(steps, "models", "Modelle beim Schlüssel verfügbar", listing)
+            return not missing, (i18n.tr("admin.test.all_models_available") if not missing else
+                                 i18n.tr("admin.test.models_unavailable", models=", ".join(missing))), None
+        _step(steps, "models", i18n.tr("admin.test.models"), listing)
     if auth == "api_key":
         url = (f"https://aiplatform.googleapis.com/v1/publishers/google/models/{model}:generateContent"
                if vx["api_backend"] == "vertex" else f"{GEMINI_API}/models/{model}:generateContent")
@@ -474,8 +481,8 @@ def test_gemini(draft: dict | None = None) -> dict:
         text = "".join(p.get("text", "") for p in (c.get("content") or {}).get("parts", []) if not p.get("thought"))
         ans = json.loads(text or "{}")
         tokens = (d.get("usageMetadata") or {}).get("totalTokenCount")
-        return bool(ans.get("ok")), f"Antwort {json.dumps(ans)}, {tokens} Tokens", None
-    _step(steps, "model", f"Modell „{model}“ antwortet", call)
+        return bool(ans.get("ok")), i18n.tr("admin.test.model_answer", answer=json.dumps(ans), tokens=tokens), None
+    _step(steps, "model", i18n.tr("admin.test.model", model=model), call)
     return {"ok": all(x["ok"] for x in steps), "steps": steps, **extra}
 
 
@@ -592,15 +599,15 @@ def setup_state(store) -> dict:
     vx = config.vertex_settings(with_origin=True)
     mcp_calls = _count(store, "SELECT coalesce(sum(calls), 0) FROM usage")
     steps = [
-        {"id": "name", "label": "Name der Installation", "done": config._setting("site_label", ("FUNDUS_SITE_LABEL",), None)[0] not in (None, ""),
+        {"id": "name", "label": str(FIELDS["site_label"]["label"]), "done": config._setting("site_label", ("FUNDUS_SITE_LABEL",), None)[0] not in (None, ""),
          "href": "#verwaltung?t=allgemein"},
-        {"id": "mcp", "label": "Claude Code verbinden", "done": mcp_calls > 0,
+        {"id": "mcp", "label": i18n.tr("admin.setup.mcp"), "done": mcp_calls > 0,
          "command": f"claude mcp add --transport http fundus {config.public_url()}/mcp"},
-        {"id": "llm", "label": "Sprachmodell wählen", "done": not llm["enabled"] or llm["origin"]["url"] != "default"
+        {"id": "llm", "label": i18n.tr("admin.setup.llm"), "done": not llm["enabled"] or llm["origin"]["url"] != "default"
          or llm["origin"]["enabled"] != "default", "href": "#verwaltung?t=llm"},
-        {"id": "gemini", "label": "Gemini-Prüfung (optional)", "done": (not vx["enabled"]) or vx["origin"]["api_key"] != "default"
+        {"id": "gemini", "label": i18n.tr("admin.setup.gemini"), "done": (not vx["enabled"]) or vx["origin"]["api_key"] != "default"
          or vx["origin"]["key_file"] != "default" or Path(vx["key_file"]).is_file(), "optional": True, "href": "#verwaltung?t=gemini"},
-        {"id": "content", "label": "Erste Inhalte", "done": _count(store, "SELECT count(*) FROM exhibit") > 0 or evidence_count(store) > 0},
+        {"id": "content", "label": i18n.tr("admin.setup.content"), "done": _count(store, "SELECT count(*) FROM exhibit") > 0 or evidence_count(store) > 0},
     ]
     return {"steps": steps, "done": sum(1 for s in steps if s["done"]), "total": len(steps),
             "complete": all(s["done"] for s in steps if not s.get("optional"))}

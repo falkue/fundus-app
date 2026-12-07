@@ -5,8 +5,10 @@
  * Einladen (Eigentümerin), Entfernen, „Jetzt abgleichen“.
  * Hilfen für Folien, Heute und die Grossansicht: vorname / lockInfo / lockLine / lockBadgeText / fpMono.
  */
+// i18n: done
 import { el, headline, confirmDialog } from '../lib/dom.js';
 import * as fmt from '../lib/fmt.js';
+import { t, tn } from '../lib/i18n.js';
 import { fpWords } from './cloud-ui.js';
 
 const arr = (v) => (Array.isArray(v) ? v : []);
@@ -29,15 +31,15 @@ export const vorname = (email) => {
 
 const isoParse = (s) => {
   if (!s) return null;
-  const t = String(s);
-  return new Date(/[zZ+]/.test(t) ? t : `${t.replace(' ', 'T')}Z`);
+  const str = String(s);
+  return new Date(/[zZ+]/.test(str) ? str : `${str.replace(' ', 'T')}Z`);
 };
 
 /** Lock-Zustand einer Folie (x.team.lock): mine/expired/email/since. */
 export function lockInfo(x) {
-  const t = x?.team;
-  if (!t?.lock) return null;
-  const l = t.lock;
+  const tm = x?.team;
+  if (!tm?.lock) return null;
+  const l = tm.lock;
   const mine = !!l.mine;
   const expired = !!l.expired;
   const d = isoParse(l.since);
@@ -48,14 +50,14 @@ export function lockInfo(x) {
 export function lockLine(x) {
   const i = lockInfo(x);
   if (!i) return null;
-  if (i.expired) return '🔒 abgelaufen – lösen';
-  return i.mine ? '🔒 du' : `🔒 ${vorname(i.email)} · seit ${i.since}`;
+  if (i.expired) return t('heute.team.lock_expired');
+  return i.mine ? t('heute.team.lock_mine') : t('heute.team.lock_other', { name: vorname(i.email), since: i.since });
 }
 export const lockBadgeText = lockLine;
 
 /** Fingerabdruck als 6 Wörter, monospace (zum Vorlesen am Telefon). */
 export function fpMono(fp) {
-  return el('span.tm-fp', { title: 'Fingerabdruck – am Telefon vergleichen' },
+  return el('span.tm-fp', { title: t('heute.team.fp_title') },
     arr(String(fp ?? '').split(' ')).filter(Boolean).join(' '));
 }
 
@@ -67,9 +69,9 @@ async function loadContacts(err) {
   return arr(d.contacts);
 }
 const contactState = (c) => {
-  if (!c.confirmed) return { ok: false, why: 'erst Fingerabdruck vergleichen' };
-  if (c.key_changed) return { ok: false, why: 'Schlüssel geändert – erst telefonisch prüfen' };
-  if (!c.post_quantum) return { ok: false, why: 'muss Fundus Cloud einmal neu verbinden' };
+  if (!c.confirmed) return { ok: false, why: t('heute.team.why_compare') };
+  if (c.key_changed) return { ok: false, why: t('heute.team.why_key_changed') };
+  if (!c.post_quantum) return { ok: false, why: t('heute.team.why_reconnect') };
   return { ok: true, why: '' };
 };
 
@@ -77,7 +79,7 @@ const contactState = (c) => {
 function contactPicker(err) {
   const selected = new Set();
   const list = el('ul.rv-people.cl-recips.tm-contacts');
-  const hint = el('p.small.muted', 'Nur Personen mit Fundus-Cloud-Konto und bestätigtem Schlüssel. „erst Fingerabdruck vergleichen“: Wörter am Telefon prüfen.');
+  const hint = el('p.small.muted', t('heute.team.contacts_hint'));
   const render = (contacts) => {
     list.replaceChildren(...contacts.map((c) => {
       const st = contactState(c);
@@ -88,11 +90,11 @@ function contactPicker(err) {
       const right = st.ok ? fpWords(c.fingerprint) : el('span.small.muted', st.why);
       return el('li.cl-recip.tm-contact', name, right);
     }));
-    if (!contacts.length) list.replaceChildren(el('li.small.muted', 'Noch keine Kontakte – Kontakt zuerst unter „Verwaltung“ verbinden.'));
+    if (!contacts.length) list.replaceChildren(el('li.small.muted', t('heute.team.no_contacts')));
     hint.hidden = !contacts.length;
   };
-  loadContacts(err).then(render).catch((e) => { err.textContent = `Kontakte nicht ladbar: ${e.message}`; });
-  const section = el('fieldset.rv-sec', el('legend', el('span.rv-check', 'Kontakte')), list, hint);
+  loadContacts(err).then(render).catch((e) => { err.textContent = t('heute.team.contacts_failed', { msg: e.message }); });
+  const section = el('fieldset.rv-sec', el('legend', el('span.rv-check', t('heute.team.contacts'))), list, hint);
   return { node: section, selected: () => [...selected] };
 }
 
@@ -105,7 +107,7 @@ export function openTeamDialog(opts) {
     const title = opts?.title ?? project;
     const teamArg = opts?.team ?? null;
     const mode = teamArg ? 'members' : 'create';
-    const dlg = el('dialog.dialog.rv-dialog.tm-dialog', { 'aria-label': mode === 'members' ? 'Team' : 'Gemeinsam bearbeiten' });
+    const dlg = el('dialog.dialog.rv-dialog.tm-dialog', { 'aria-label': mode === 'members' ? t('heute.team.team') : t('heute.team.share') });
     const body = el('div.dialog__body');
     const err = el('p.small.rv-err', { role: 'alert' });
     let result = null;
@@ -120,31 +122,31 @@ export function openTeamDialog(opts) {
     return drawMembers();
 
     function drawCreate() {
-      const head = el('div', headline('h3', 'Gemeinsam bearbeiten', 'Gemeinsam'),
-        el('p.small.muted', 'Jedes Mitglied behält seinen eigenen Fundus und alles wird Ende-zu-Ende verschlüsselt. Folien sind gesperrt, '
-          + 'solange jemand sie bearbeitet – wer am selben Projekt arbeitet, sieht sofort, wer gerade dabei ist.'));
+      const head = el('div', headline('h3', t('heute.team.share'), t('heute.team.share_accent')),
+        el('p.small.muted', t('heute.team.share_intro')));
       const picker = contactPicker(err);
       const internal = el('div.tm-internal', { hidden: true });
-      const cancel = el('button.btn', { type: 'button' }, 'Abbrechen');
-      const go = el('button.btn.btn--primary', { type: 'button' }, 'Gemeinsam bearbeiten');
-      const confirmGo = el('button.btn.btn--primary', { type: 'button', hidden: true }, 'Trotzdem gemeinsam bearbeiten');
+      const cancel = el('button.btn', { type: 'button' }, t('common.action.cancel'));
+      const go = el('button.btn.btn--primary', { type: 'button' }, t('heute.team.share'));
+      const confirmGo = el('button.btn.btn--primary', { type: 'button', hidden: true }, t('heute.team.share_anyway'));
       cancel.addEventListener('click', finish);
 
       const drawInternal = (rep) => {
         const items = arr(rep.internal);
         internal.replaceChildren(
-          el('p.tm-internal__head', el('strong', `${fmt.int(rep.internal_count ?? items.length)} ${rep.internal_count === 1 ? 'Folie ist' : 'Folien sind'} intern`),
-            ' – Kunden- oder eigene, nicht öffentliche Daten. Sie gehen nur nach ausdrücklicher Bestätigung mit:'),
+          el('p.tm-internal__head', ...tn('heute.team.internal_head', { slides: el('strong', rep.internal_count === 1
+            ? t('heute.team.internal_one', { n: fmt.int(rep.internal_count ?? items.length) })
+            : t('heute.team.internal_many', { n: fmt.int(rep.internal_count ?? items.length) })) })),
           el('ul.tm-internal__list', items.slice(0, 40).map((x) => el('li', el('span', x.title || x.ref), el('span.small.muted', ` (${x.ref})`),
             arr(x.reasons).length ? el('span.small', ` – ${x.reasons.join('; ')}`) : null))),
-          items.length > 40 ? el('p.small.muted', `… und ${fmt.int(items.length - 40)} weitere`) : null,
-          el('p.small.muted', 'Bestätigst du den folgenden Knopf, gehen die internen Folien mit.'));
+          items.length > 40 ? el('p.small.muted', t('heute.team.and_more', { n: fmt.int(items.length - 40) })) : null,
+          el('p.small.muted', t('heute.team.internal_confirm')));
         internal.hidden = false;
       };
 
       const success = (r) => {
         result = r;
-        ctx?.toast?.(`Projekt wird jetzt gemeinsam bearbeitet (${fmt.int(r.uploaded?.slides ?? 0)} Folien hochgeladen).`);
+        ctx?.toast?.(t('heute.team.shared_toast', { n: fmt.int(r.uploaded?.slides ?? 0), count: r.uploaded?.slides ?? 0 }));
         finish();
       };
 
@@ -158,7 +160,7 @@ export function openTeamDialog(opts) {
             drawInternal(r);
             confirmGo.hidden = false;
             go.disabled = false;
-            go.textContent = 'Gemeinsam bearbeiten';
+            go.textContent = t('heute.team.share');
             return;
           }
           success(r);
@@ -187,14 +189,14 @@ export function openTeamDialog(opts) {
     }
 
     function drawMembers() {
-      const head = el('div', headline('h3', 'Mitglieder', 'Mitglieder'),
-        el('p.small.muted', `Projekt „${title}“ · Ende-zu-Ende verschlüsselt.`));
+      const head = el('div', headline('h3', t('heute.team.members'), t('heute.team.members')),
+        el('p.small.muted', t('heute.team.members_intro', { title })));
       const membersBox = el('div.tm-members');
       const admin = el('div.tm-admin', { hidden: true });
       const note = el('p.small.muted');
-      const cancel = el('button.btn', { type: 'button' }, 'Schliessen');
-      const syncBtn = el('button.btn', { type: 'button' }, 'Jetzt abgleichen');
-      const inviteBtn = el('button.btn.btn--primary', { type: 'button' }, 'Einladen …');
+      const cancel = el('button.btn', { type: 'button' }, t('common.action.close'));
+      const syncBtn = el('button.btn', { type: 'button' }, t('heute.team.sync_now'));
+      const inviteBtn = el('button.btn.btn--primary', { type: 'button' }, t('heute.team.invite_more'));
       const actions = el('div.row.dialog__actions');
       cancel.addEventListener('click', finish);
       syncBtn.disabled = true;
@@ -208,69 +210,69 @@ export function openTeamDialog(opts) {
       async function loadMembers() {
         try {
           const st = await teamApi(`status?project=${encodeURIComponent(project)}`);
-          team = arr(st.teams).find((t) => t.project === project) ?? arr(st.teams)[0] ?? null;
+          team = arr(st.teams).find((tm) => tm.project === project) ?? arr(st.teams)[0] ?? null;
         } catch (e) {
-          note.textContent = `Team nicht ladbar: ${e.message}`;
+          note.textContent = t('heute.team.team_failed', { msg: e.message });
           return;
         }
         if (!team) {
-          note.textContent = 'Kein gemeinsames Projekt in dieser Installation – erst „Gemeinsam bearbeiten …“ starten.';
+          note.textContent = t('heute.team.no_team');
           return;
         }
         await refresh(team);
       }
 
-      async function refresh(t) {
-        membersBox.replaceChildren(el('p.small.muted', 'Mitglieder werden geladen …'));
+      async function refresh(tm) {
+        membersBox.replaceChildren(el('p.small.muted', t('heute.team.members_loading')));
         try {
-          const d = await teamApi(`members?team=${encodeURIComponent(t.id)}`);
+          const d = await teamApi(`members?team=${encodeURIComponent(tm.id)}`);
           const members = arr(d.members);
           const invited = arr(d.invited).filter((m) => !members.some((x) => x.uid === m.uid));
           const me = members.find((m) => m.you) ?? { email: null };
           const isOwner = !!me.email && d.owner === me.email;
           const rows = [
-            el('div.tm-members__head', el('span.small.muted', `Epoch ${fmt.int(d.epoch ?? 1)} · Eigentümerin: ${d.owner ?? '?'}`)),
+            el('div.tm-members__head', el('span.small.muted', t('heute.team.epoch_owner', { epoch: fmt.int(d.epoch ?? 1), owner: d.owner ?? '?' }))),
             el('ul.rv-people.cl-recips.tm-members__list',
               members.map((m) => memberRow(m, isOwner)), invited.map(invitedRow)),
-            invited.length ? el('p.small.muted', `${fmt.int(invited.length)} ${invited.length === 1 ? 'Einladung' : 'Einladungen'} offen – beim Akzeptieren wird das Mitglied aktiv.`) : null,
+            invited.length ? el('p.small.muted', t('heute.team.invites_open', { n: fmt.int(invited.length), count: invited.length })) : null,
           ].filter(Boolean);
           membersBox.replaceChildren(...rows);
           inviteBtn.hidden = !isOwner;
           syncBtn.disabled = false;
         } catch (e) {
-          membersBox.replaceChildren(el('p.small.rv-err', `Mitglieder nicht ladbar: ${e.message}`));
+          membersBox.replaceChildren(el('p.small.rv-err', t('heute.team.members_failed', { msg: e.message })));
         }
 
         function invitedRow(m) {
           return el('li.cl-recip.tm-member',
             el('div.cl-recip__main', el('strong', m.email), m.fingerprint ? fpWords(m.fingerprint) : null),
-            el('span.small.muted', el('span.badge', 'eingeladen')));
+            el('span.small.muted', el('span.badge', t('heute.team.invited'))));
         }
 
         function memberRow(m, isOwner) {
-          const you = m.you ? ' · du' : '';
+          const you = m.you ? t('heute.team.you_suffix') : '';
           const isInvited = (m.state ?? 'active') === 'invited';
-          const role = m.role === 'owner' ? 'Eigentümerin' : 'Mitglied';
+          const role = m.role === 'owner' ? t('heute.team.owner') : t('heute.team.member');
           const rm = isOwner && !m.you && !isInvited
-            ? el('button.btn.btn--ghost.btn--small', { type: 'button', 'aria-label': `${m.email} entfernen` }, 'Entfernen …')
+            ? el('button.btn.btn--ghost.btn--small', { type: 'button', 'aria-label': t('heute.team.remove_aria', { email: m.email }) }, t('heute.team.remove_more'))
             : null;
           rm?.addEventListener('click', async () => {
             const ok = await confirmDialog({
-              title: 'Mitglied entfernen',
-              text: `${m.email} verliert den Zugriff auf neue Versionen; was bereits geladen ist, bleibt bei ihr/ihm.`,
-              confirmLabel: 'Entfernen', cancelLabel: 'Abbrechen',
+              title: t('heute.team.remove_title'),
+              text: t('heute.team.remove_text', { email: m.email }),
+              confirmLabel: t('heute.team.remove'), cancelLabel: t('common.action.cancel'),
             });
             if (!ok) return;
             rm.disabled = true;
             try {
-              await teamApi('remove_member', { team: t.id, email: m.email, confirm: true });
-              ctx?.toast?.(`${m.email} entfernt.`);
-              await refresh(t);
+              await teamApi('remove_member', { team: tm.id, email: m.email, confirm: true });
+              ctx?.toast?.(t('heute.team.removed', { email: m.email }));
+              await refresh(tm);
             } catch (e) { err.textContent = e.message; rm.disabled = false; }
           });
           return el('li.cl-recip.tm-member',
-            el('div.cl-recip__main', el('strong', m.email, you), m.fingerprint ? fpWords(m.fingerprint) : el('span.small.muted', 'ohne Fingerabdruck')),
-            el('span.small.muted', el('span.badge', isInvited ? 'eingeladen' : role)),
+            el('div.cl-recip__main', el('strong', m.email, you), m.fingerprint ? fpWords(m.fingerprint) : el('span.small.muted', t('heute.team.no_fp'))),
+            el('span.small.muted', el('span.badge', isInvited ? t('heute.team.invited') : role)),
             rm);
         }
       }
@@ -278,15 +280,15 @@ export function openTeamDialog(opts) {
       inviteBtn.addEventListener('click', async () => {
         admin.hidden = false;
         const picker = contactPicker(err);
-        const add = el('button.btn.btn--primary', { type: 'button' }, 'Einladen');
+        const add = el('button.btn.btn--primary', { type: 'button' }, t('heute.team.invite'));
         add.addEventListener('click', async () => {
           const emails = picker.selected();
-          if (!emails.length) { err.textContent = 'Kein Kontakt angehakt.'; return; }
+          if (!emails.length) { err.textContent = t('heute.team.none_ticked'); return; }
           add.disabled = true; err.textContent = '';
           try {
             const r = await teamApi('invite', { team: team?.id ?? '', emails });
             const n = arr(r.invited).length;
-            ctx?.toast?.(`${n === 1 ? '1 Person eingeladen.' : `${fmt.int(n)} Personen eingeladen.`}`);
+            ctx?.toast?.(t('heute.team.invited_toast', { n: fmt.int(n), count: n }));
             admin.hidden = true;
             admin.replaceChildren();
             if (team) await refresh(team);
@@ -301,7 +303,7 @@ export function openTeamDialog(opts) {
         try {
           const r = await teamApi('sync', { team: team.id });
           const n = arr(r.teams).reduce((s, t2) => s + arr(t2.applied).length + arr(t2.deleted).length, 0);
-          ctx?.toast?.(`Abgleich abgeschlossen (${fmt.int(n)} ${n === 1 ? 'Version' : 'Versionen'}).`);
+          ctx?.toast?.(t('heute.team.sync_done', { versions: t('common.count.versions', { n: fmt.int(n), count: n }) }));
           await refresh(team);
         } catch (e) { err.textContent = e.message; syncBtn.disabled = false; }
       });

@@ -13,17 +13,20 @@
  *   nosrc roter Kreis, gestrichen Zahlen ohne Quelle
  *   na    grauer Punkt            braucht keine Prüfung (Titel, Agenda, Abschnitt)
  */
+// i18n: done
 import { el, svgEl } from '../lib/dom.js';
+import { t } from '../lib/i18n.js';
+import * as fmt from '../lib/fmt.js';
 
 export const STAGE_KEYS = ['conf', 'ok', 'old', 'open', 'dec', 'un', 'nosrc', 'na'];
 export const STAGE_NAME = {
-  conf: 'Verwendbar – von einer Person bestätigt', ok: 'Verwendbar – geprüft', old: 'Geändert – geprüfte Fassung liegt bereit',
-  open: 'Offene Fehler', dec: 'Wartet auf deine Entscheidung', un: 'Noch ungeprüft', nosrc: 'Zahlen ohne Quelle',
-  na: 'Braucht keine Prüfung',
+  conf: t('common.stage_icon.conf'), ok: t('common.stage_icon.ok'), old: t('common.stage_icon.old'),
+  open: t('common.stage_icon.open'), dec: t('common.stage_icon.dec'), un: t('common.stage_icon.un'), nosrc: t('common.stage_icon.nosrc'),
+  na: t('common.stage_icon.na'),
 };
 
 const arr = (v) => (Array.isArray(v) ? v : []);
-const day = (s) => (s ? new Date(String(s).replace(' ', 'T') + (/[zZ+]/.test(s) ? '' : 'Z')).toLocaleDateString('de-CH') : '');
+const day = (s) => (s ? fmt.dateLocal(new Date(String(s).replace(' ', 'T') + (/[zZ+]/.test(s) ? '' : 'Z'))) : '');
 
 /** Schlüssel des Symbols für eine Folie (x: Galerie-Eintrag, s: slide_status). */
 export function stageKey(x, s) {
@@ -45,26 +48,26 @@ export function stageTip(key, x, s) {
   const v = s?.version ? `v${s.version}` : '';
   const fb = s?.feedback ?? {};
   // Prüfvermerk des Absenders (erhaltene Folie, unverändert): „geprüft bei <Absender>“
-  if ((key === 'conf' || key === 'ok') && s?.foreign && s.label) return `Verwendbar – ${s.label} (Konfidenz ${s.level})\n${v} · gilt, solange die Folie unverändert bleibt`;
+  if ((key === 'conf' || key === 'ok') && s?.foreign && s.label) return t('heute.stage.tip_foreign', { label: s.label, level: s.level, v });
   switch (key) {
-    case 'conf': return `Verwendbar – geprüft und von einer Person bestätigt (Konfidenz 3)\n${v}${who ? ` · ${who}` : ''}`;
-    case 'ok': return `${s?.stage === 'incorporated' ? 'Verwendbar – alle Punkte der Prüfung eingearbeitet' : 'Verwendbar – geprüft, nichts zu ändern'} (Konfidenz 2)\n${v}${who ? ` · ${who}` : ''}`;
-    case 'old': return `Seit der Prüfung geändert – die geprüfte Fassung v${s.verified.version} liegt bereit\naktuell ${v}, noch nicht wieder geprüft`;
-    case 'open': return `${fb.open || 'Offene'} ${fb.open === 1 ? 'offener Fehler' : 'offene Fehler'} – bitte einarbeiten\n${v}${who ? ` · geprüft von ${who}` : ''}`;
-    case 'dec': return `${fb.decision} ${fb.decision === 1 ? 'Punkt wartet' : 'Punkte warten'} auf deine Entscheidung${fb.open ? `\ndazu ${fb.open} offene Fehler` : ''}`;
-    case 'nosrc': return 'Zahlen ohne Quelle – Quellen in der Folie ergänzen\nnoch ungeprüft';
-    case 'na': return s?.stage === 'not_needed' ? `Braucht keine Prüfung${s.no_sources ? ` (${s.no_sources})` : ''}` : 'Abschnitt – braucht keine Prüfung';
-    default: return s?.checked_version != null ? `Seit der Prüfung geändert – noch nicht wieder geprüft\naktuell ${v}` : 'Noch ungeprüft';
+    case 'conf': return t('heute.stage.tip_conf', { v, who: who ? ` · ${who}` : '' });
+    case 'ok': return s?.stage === 'incorporated' ? t('heute.stage.tip_incorporated', { v, who: who ? ` · ${who}` : '' }) : t('heute.stage.tip_checked', { v, who: who ? ` · ${who}` : '' });
+    case 'old': return t('heute.stage.tip_old', { version: s.verified.version, v });
+    case 'open': { const by = who ? t('heute.stage.reviewed_by', { who }) : ''; return fb.open ? t('heute.stage.tip_open', { n: fb.open, count: fb.open, v, who: by }) : t('heute.stage.tip_open_none', { v, who: by }); }
+    case 'dec': return t('heute.stage.tip_dec', { n: fb.decision, count: fb.decision, extra: fb.open ? t('heute.stage.plus_open', { n: fb.open, count: fb.open }) : '' });
+    case 'nosrc': return t('heute.stage.tip_nosrc');
+    case 'na': return s?.stage === 'not_needed' ? (s.no_sources ? t('heute.stage.tip_na_reason', { reason: s.no_sources }) : t('common.stage_icon.na')) : t('heute.stage.tip_section');
+    default: return s?.checked_version != null ? t('heute.stage.tip_changed', { v }) : t('common.stage_icon.un');
   }
 }
 
 /** Erklärung der Sperre (Archiv oder laufende Prüfung) oder null. */
 export function lockTip(x) {
-  if (x.locked) return `Archiviert seit ${day(x.locked.locked_at)} – gesperrt${x.locked.note ? `\n${x.locked.note}` : ''}\nweiterarbeiten nur an einer Kopie`;
+  if (x.locked) return t('heute.stage.lock_archived', { date: day(x.locked.locked_at), note: x.locked.note ? `\n${x.locked.note}` : '' });
   const r = arr(x.in_review);
   if (!r.length) return null;
-  const lines = r.map((q) => (q.gemini ? 'Gemini prüft gerade' : `${q.people} prüft${q.until ? ` (Einladung bis ${day(q.until)})` : ''}`));
-  return `In Prüfung – gesperrt, bis die Prüfung fertig ist\n${[...new Set(lines)].join('\n')}`;
+  const lines = r.map((q) => (q.gemini ? t('heute.stage.gemini_reviewing') : t('heute.stage.people_reviewing', { people: q.people, until: q.until ? t('heute.stage.invite_until', { date: day(q.until) }) : '' })));
+  return t('heute.stage.lock_in_review', { lines: [...new Set(lines)].join('\n') });
 }
 
 export function symbol(id, cls = 'st-ic') {

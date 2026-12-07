@@ -1,0 +1,22 @@
+// Zustandswörter (lib/state.js; WP-I0): Farbe + Form + Wort, überall gleich.
+export default {
+  'state.word.ok': 'läuft',
+  'state.word.warn': 'Achtung',
+  'state.word.crit': 'Kritisch',
+  'state.word.off': 'Absichtlich aus',
+  'state.word.unknown': 'Keine Daten',
+  'state.alt.ok': 'aktuell',
+  'state.alt.warn': 'Achtung',
+  'state.alt.crit': 'Kritisch',
+  'state.alt.off': 'aus',
+  'state.alt.unknown': 'unbekannt',
+  'state.severity.crit': 'Kritisch',
+  'state.severity.high': 'Hoch',
+  'state.severity.med': 'Mittel',
+  'state.severity.low': 'Niedrig',
+  'state.behind.none': 'aktuell',
+  'state.behind.patch': 'Patch',
+  'state.behind.minor': 'Minor',
+  'state.behind.major': 'Major',
+  'state.behind.unknown': 'unbekannt',
+};

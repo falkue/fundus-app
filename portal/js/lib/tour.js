@@ -1,7 +1,8 @@
 /**
  * „Was ist neu“-Tour (0.3.6, WP-6): Begrüssungskarte, dann Spotlight-Schritte über echten Elementen des Portals.
- * Eigenständiges ES-Modul ohne Abhängigkeit; die Inhalte kommen je Release aus portal/whatsnew/<version>.json
- * ({version, welcome?, features: [{de, en}], steps: [{route?, target, side, title, text, fallback?}]}), die Steuerung
+ * Einzige Abhängigkeit ist lib/i18n.js (0.3.8: Sprache des Portals, Bedienelemente aus tour.*); die Inhalte kommen je
+ * Release aus portal/whatsnew/<version>.json ({version, welcome?, features: [{de, en, …}], steps: [{route?, target,
+ * side, title, text, fallback?}]}, Sprachfelder über pick()), die Steuerung
  * (wann, Speicher, Routen wie „@self-review“) aus lib/whatsnew.js.
  *
  * Schritt: `target` ist ein CSS-Selektor oder eine Liste (der erste sichtbare Treffer gilt). Steht das Ziel nicht auf der
@@ -13,27 +14,20 @@
  * Andere Tasten erreichen die Seite nicht, solange die Tour offen ist (sonst setzte z. B. „1“ im Selbst-Review ein Urteil).
  */
 
+// i18n: done – Bedienelemente aus tour.* (i18n/<id>/tour.js), Schritte aus whatsnew/<version>.json mit Sprachfeldern
+import { lang, t, chainFor } from './i18n.js';
+
 // ---------------------------------------------------------------- Sprache und Texte
-/** Sprache der Tour: Englisch, wenn der Browser englisch ist, sonst Deutsch. 0.3.8 ersetzt das durch eine Einstellung. */
-export function lang(nav = globalThis.navigator) {
-  return String(nav?.language ?? '').toLowerCase().startsWith('en') ? 'en' : 'de';
-}
-
-export const STR = {
-  de: { later: 'Später', start: 'Tour starten (1 Min.)', back: 'Zurück', next: 'Weiter', done: 'Fertig', skip: 'Überspringen',
-    kicker: (v) => `Neu in ${v}`, count: (k, n) => `${k} von ${n}`, welcome: (v) => `Fundus ${v} ist da`,
-    welcomeText: (n) => `${n} Neuerungen, in einer Minute gezeigt.`, label: 'Was ist neu' },
-  en: { later: 'Later', start: 'Start tour (1 min)', back: 'Back', next: 'Next', done: 'Done', skip: 'Skip',
-    kicker: (v) => `New in ${v}`, count: (k, n) => `${k} of ${n}`, welcome: (v) => `Fundus ${v} is here`,
-    welcomeText: (n) => `${n} new features, shown in one minute.`, label: "What's new" },
-};
-
-/** Text in der Sprache `lg` aus {de, en} (oder einem String); fehlt die Sprache, Deutsch, dann irgendeine. */
-export function pick(t, lg = 'de') {
-  if (t == null) return '';
-  if (typeof t !== 'object') return String(t);
-  const v = t[lg] ?? t.de ?? t.en ?? Object.values(t)[0];
-  return v == null ? '' : String(v);
+/**
+ * Text aus einem Objekt mit Sprachfeldern ({de, en, fr …}) oder einem String: Sprache `lg` (Standard: die Sprache des
+ * Portals), dann ihre Rückfallkette (… → en → de), sonst der erste vorhandene Wert. Eigene Sprachlogik hat die Tour nicht.
+ */
+export function pick(v, lg = lang) {
+  if (v == null) return '';
+  if (typeof v !== 'object') return String(v);
+  for (const id of chainFor(lg)) if (v[id] != null) return String(v[id]);
+  const first = Object.values(v).find((x) => x != null);
+  return first == null ? '' : String(first);
 }
 
 /** Tour zeigen? Nur bei bekannter Version, die noch nicht gesehen wurde, und wenn es Inhalte dafür gibt. */
@@ -42,6 +36,8 @@ export function shouldShow(version, seen, hasContent) {
 }
 
 // ---------------------------------------------------------------- Platzierung (reine Mathematik, getestet)
+const welcomeText = (n) => t('tour.welcome.text', { n, count: n });
+
 const OPPOSITE = { right: 'left', left: 'right', bottom: 'top', top: 'bottom' };
 
 /** Überlappen sich zwei Rechtecke {left, top, right, bottom}? */
@@ -145,14 +141,12 @@ let current = null;
 export const isOpen = () => !!current;
 
 /**
- * Tour starten. content: Inhalt aus whatsnew/<version>.json. opts: {lang, resolveRoute(route) → Promise<hash|null>,
+ * Tour starten. content: Inhalt aus whatsnew/<version>.json. opts: {resolveRoute(route) → Promise<hash|null>,
  * onClose(reason) mit reason 'later' | 'done' | 'skip' | 'esc', wait (ms, Standard 2000), skipWelcome}.
  * Liefert {close}. Navigiert die Tour, kehrt sie beim Schliessen zur Ausgangsseite zurück.
  */
 export function startTour(content, opts = {}) {
   current?.close('replaced');
-  const lg = opts.lang ?? lang();
-  const S = STR[lg] ?? STR.de;
   const version = String(content?.version ?? '');
   const steps = Array.isArray(content?.steps) ? content.steps : [];
   const features = Array.isArray(content?.features) ? content.features : [];
@@ -263,15 +257,15 @@ export function startTour(content, opts = {}) {
     delete pop.dataset.side;
     const w = content?.welcome ?? {};
     const ul = mk('ul', 'wn-list');
-    for (const f of features) ul.append(mk('li', '', pick(f, lg)));
-    const title = mk('h2', '', w.title ? pick(w.title, lg) : S.welcome(version));
+    for (const f of features) ul.append(mk('li', '', pick(f)));
+    const title = mk('h2', '', w.title ? pick(w.title) : t('tour.welcome.title', { ver: version }));
     title.id = 'wn-title';
-    const text = mk('p', '', ...richNodes(w.text ? pick(w.text, lg) : S.welcomeText(features.length || steps.length)));
+    const text = mk('p', '', ...richNodes(w.text ? pick(w.text) : welcomeText(features.length || steps.length)));
     text.id = 'wn-text';
-    const body = mk('div', 'wn-pop__body', mk('div', 'wn-pop__kicker', S.kicker(version)), title, text, features.length ? ul : null);
+    const body = mk('div', 'wn-pop__body', mk('div', 'wn-pop__kicker', t('tour.pop.kicker', { ver: version })), title, text, features.length ? ul : null);
     const foot = mk('div', 'wn-pop__foot', mk('span', 'wn-grow'),
-      btn(S.later, 'wn-btn--later', () => close('later')),
-      btn(S.start, 'wn-btn--primary', () => go(0, 1)));
+      btn(t('tour.action.later'), 'wn-btn--later', () => close('later')),
+      btn(t('tour.action.start'), 'wn-btn--primary', () => go(0, 1)));
     pop.replaceChildren(body, foot);
     center();
     focusPrimary();
@@ -280,19 +274,19 @@ export function startTour(content, opts = {}) {
   /** Ziel eines Schritts finden: erst auf der aktuellen Seite, dann über die Route, dann die Ausweichstelle. */
   async function locate(step, my) {
     const tries = [step, step.fallback ? { ...step, ...step.fallback, fallback: null, isFallback: true } : null].filter(Boolean);
-    for (const t of tries) {
-      let e = find(t.target);
-      if (!e && t.route) {
+    for (const tr of tries) {
+      let e = find(tr.target);
+      if (!e && tr.route) {
         let hash = null;
-        try { hash = await resolveRoute(t.route); } catch { hash = null; }
+        try { hash = await resolveRoute(tr.route); } catch { hash = null; }
         if (my !== seq) return null;
         if (hash) {
           if (location.hash !== hash) { navigated = true; location.hash = hash; }
-          e = await waitFor(t.target, wait);
+          e = await waitFor(tr.target, wait);
           if (my !== seq) return null;
         }
       }
-      if (e) return { el: e, spec: t };
+      if (e) return { el: e, spec: tr };
     }
     return null;
   }
@@ -316,20 +310,20 @@ export function startTour(content, opts = {}) {
     const st = hit.spec;
     tgt = hit.el; tgtSel = st.target; side = st.side ?? 'bottom';
     pop.className = 'wn-pop';
-    const title = mk('h2', '', pick(st.title, lg));
+    const title = mk('h2', '', pick(st.title));
     title.id = 'wn-title';
-    const text = mk('p', '', ...richNodes(pick(st.text, lg)));
+    const text = mk('p', '', ...richNodes(pick(st.text)));
     text.id = 'wn-text';
-    const skip = btn(S.skip, 'wn-skip', () => close('skip'));
+    const skip = btn(t('tour.action.skip'), 'wn-skip', () => close('skip'));
     skip.classList.remove('wn-btn');
-    const body = mk('div', 'wn-pop__body', mk('span', 'wn-pop__arrow'), mk('div', 'wn-pop__kicker', st.kicker ? pick(st.kicker, lg) : S.kicker(version)), title, text, skip);
+    const body = mk('div', 'wn-pop__body', mk('span', 'wn-pop__arrow'), mk('div', 'wn-pop__kicker', st.kicker ? pick(st.kicker) : t('tour.pop.kicker', { ver: version })), title, text, skip);
     const dots = mk('div', 'wn-dots');
     dots.setAttribute('aria-hidden', 'true');
     for (let j = 0; j < steps.length; j++) dots.append(mk('i', j === n ? 'on' : (j < n ? 'past' : '')));
     const last = n === steps.length - 1;
-    const back = n > 0 ? btn(S.back, 'wn-btn--back', () => go(n - 1, -1)) : null;
-    const foot = mk('div', 'wn-pop__foot', dots, mk('span', 'wn-count', S.count(n + 1, steps.length)), back,
-      btn(last ? S.done : S.next, 'wn-btn--primary', () => next()));
+    const back = n > 0 ? btn(t('common.action.back'), 'wn-btn--back', () => go(n - 1, -1)) : null;
+    const foot = mk('div', 'wn-pop__foot', dots, mk('span', 'wn-count', t('tour.pop.count', { k: n + 1, n: steps.length })), back,
+      btn(last ? t('tour.action.done') : t('common.action.next'), 'wn-btn--primary', () => next()));
     pop.replaceChildren(body, foot);
     // nur rollen, wenn das Ziel ganz ausserhalb liegt (teilweise sichtbar genügt; Rollen verschiebt sonst ganze Ansichten)
     const tb = tgt.getBoundingClientRect();

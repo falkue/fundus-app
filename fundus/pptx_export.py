@@ -17,7 +17,9 @@ from pathlib import Path
 
 from fundus import decks as dk
 from fundus import exhibits as ex
+from fundus import i18n
 from fundus import reviews as rv
+from fundus.i18n import UserError
 from fundus.store import Store
 
 PPTX_MIME = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
@@ -89,8 +91,9 @@ def _notes(store: Store, eid: int, row, set_slug: str, n: int, status: dict) -> 
         parts += ["", row["so_what"]]
     srcs = _sources(store, eid, row["sources"])
     if srcs:
-        parts += ["", "Quellen:", *[f"- {s}" for s in srcs]]
-    parts += ["", f"Fundus #{eid} · {row['project']}/{set_slug}/{row['slug']} · v{n} · Prüfstand: {status.get('label') or '—'}"]
+        parts += ["", i18n.tr("pptx_export.notes_sources"), *[f"- {s}" for s in srcs]]
+    parts += ["", i18n.tr("pptx_export.notes_footer", id=eid, ref=f"{row['project']}/{set_slug}/{row['slug']}", n=n,
+                          stage=status.get("label") or "—")]
     return "\n".join(parts)
 
 
@@ -132,9 +135,9 @@ def export(store: Store, *, deck=None, set_ref=None, project: str | None = None,
     from pptx.dml.color import RGBColor
     from pptx.util import Inches
     if bool(deck) == bool(set_ref):
-        raise ValueError("give exactly one of deck (a deck name or id) or set_ref (a slide set)")
+        raise UserError("pptx_export.give_deck_or_set")
     if version not in VERSIONS:
-        raise ValueError(f"version must be one of {', '.join(VERSIONS)}")
+        raise UserError("pptx_export.bad_version", items=', '.join(VERSIONS))
     title, items = _items(store, deck, set_ref, project)
     stages = rv.slide_status(store, ids=[eid for _, eid, _ in items]) if items else {}
     prs = Presentation()

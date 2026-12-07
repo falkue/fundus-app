@@ -18,6 +18,7 @@ from collections import namedtuple
 from datetime import date, timedelta
 
 from fundus import entities as ent
+from fundus.i18n import UserError, UserLookupError, UserPermissionError
 from fundus.store import ITEM_KINDS, Store
 
 ALL_KINDS = ITEM_KINDS + ("series", "exhibit")
@@ -304,7 +305,7 @@ def _filters(store: Store, kind: str, industry=None, topic=None, region=None, si
     if since:   # compare parsed period ends, not strings ('FY2019', 'Q2 2025' …)
         start = period_start(since)
         if start is None:
-            raise ValueError(f"cannot parse since '{since}' (use e.g. 2024, 2024-06, 2024-Q2)")
+            raise UserError("query.bad_since", since=since)
         _sql_functions(store)
         if kind == "series":
             ov, op = vis_sql("observation", "o", include_internal, project or visible_project)
@@ -343,7 +344,7 @@ def _exhibit_filters(store, where, params, tagged, since, status, include_intern
     if since:
         start = period_start(since)
         if start is None:
-            raise ValueError(f"cannot parse since '{since}' (use e.g. 2024, 2024-06, 2024-Q2)")
+            raise UserError("query.bad_since", since=since)
         where.append("substr(coalesce(x.updated_at, x.created_at), 1, 10) >= ?")
         params.append(start.isoformat())
     return where, params
@@ -355,7 +356,7 @@ def _kinds(kind) -> tuple[str, ...]:
     ks = (kind,) if isinstance(kind, str) else tuple(kind)
     for k in ks:
         if k not in ALL_KINDS:
-            raise ValueError(f"unknown kind '{k}' (one of {', '.join(ALL_KINDS + EXHIBIT_TYPES)})")
+            raise UserError("query.unknown_kind_of", kind=k, kinds=', '.join(ALL_KINDS + EXHIBIT_TYPES))
     return ks
 
 
@@ -661,7 +662,7 @@ def resolve_entity(store: Store, name: str) -> list[int]:
     """Entity ids for the `entity=` filter (name or alias; children included); ValueError if unknown."""
     ids = ent.find(store, name)
     if not ids:
-        raise ValueError(f"unknown entity '{name}' (try fundus_entity or a different spelling)")
+        raise UserError("query.unknown_entity", name=name)
     marks = ",".join("?" * len(ids))
     return ids + [r[0] for r in store.db.execute(f"SELECT id FROM entity WHERE parent_id IN ({marks}) AND kind != 'person'",
                                                  ids) if r[0] not in ids]
@@ -708,7 +709,7 @@ def search(store: Store, text: str | None = None, kind=None, industry=None, topi
     kinds = _kinds(kind)
     mode = mode or "hybrid"
     if mode not in SEARCH_MODES:
-        raise ValueError(f"unknown mode '{mode}' (one of {', '.join(SEARCH_MODES)})")
+        raise UserError("query.unknown_mode", mode=mode, modes=', '.join(SEARCH_MODES))
     grant = project or visible_project
     fkw = dict(industry=industry, topic=topic, region=region, since=since, status=status,
                include_internal=include_internal, project=project, visible_project=visible_project)
@@ -720,7 +721,7 @@ def search(store: Store, text: str | None = None, kind=None, industry=None, topi
     if status:
         kinds = tuple(k for k in kinds if k != "series" and (k != "exhibit" or status in EXHIBIT_STATUSES))
         if not kinds:
-            raise ValueError(f"status '{status}' does not apply to kind {kind}")
+            raise UserError("query.status_not_for_kind", status=status, kind=kind)
     text = (text or "").strip()
     fallback = None
     effective = mode
@@ -840,12 +841,12 @@ def get(store: Store, kind: str, item_id, include_internal: bool = False, projec
         from fundus import exhibits as exm
         return exm.get(store, item_id, include_internal=include_internal, project=project)
     if kind not in ITEM_KINDS:
-        raise ValueError(f"unknown kind '{kind}'")
+        raise UserError("query.unknown_kind", kind=kind)
     row = _row(store, kind, item_id)
     if row is None:
-        raise LookupError(f"{kind} {item_id} not found")
+        raise UserLookupError("query.item_not_found", kind=kind, id=item_id)
     if not is_visible(store, kind, row, include_internal, project):
-        raise PermissionError(f"{kind} {item_id} is internal; pass include_internal=true (or its project)")
+        raise UserPermissionError("query.item_internal", kind=kind, id=item_id)
     out = {"kind": kind, **{k: clip(row[k], max_text) for k in row.keys() if row[k] not in (None, "")}}
     if row["document_id"]:
         d = store.db.execute("SELECT * FROM document WHERE id = ?", (row["document_id"],)).fetchone()
@@ -958,7 +959,7 @@ def entity_profile(store: Store, name: str, include_internal: bool = False, proj
     all internal are only shown with include_internal or their project."""
     ids = ent.find(store, name)
     if not ids:
-        raise LookupError(f"no entity named '{name}'")
+        raise UserLookupError("query.no_entity", name=name)
     fkw = dict(include_internal=include_internal, visible_project=project)
     for eid in ids:
         prof = _profile(store, eid, fkw, per_role)
@@ -967,7 +968,7 @@ def entity_profile(store: Store, name: str, include_internal: bool = False, proj
                 others = [store.db.execute("SELECT name FROM entity WHERE id = ?", (o,)).fetchone()[0] for o in ids if o != eid]
                 prof["other_matches"] = others[:5]
             return prof
-    raise LookupError(f"no entity named '{name}'")
+    raise UserLookupError("query.no_entity", name=name)
 
 
 def _profile(store: Store, eid: int, fkw: dict, per_role: int) -> dict | None:
@@ -1049,9 +1050,9 @@ def doc_visible(store: Store, doc_id: int, include_internal=False, project=None)
 def document(store: Store, doc_id: int, include_internal: bool = False, project=None, limit: int = 50) -> dict:
     d = store.db.execute("SELECT * FROM document WHERE id = ?", (doc_id,)).fetchone()
     if d is None:
-        raise LookupError(f"document {doc_id} not found")
+        raise UserLookupError("query.document_not_found", id=doc_id)
     if not doc_visible(store, doc_id, include_internal, project):
-        raise PermissionError(f"document {doc_id} is only used by internal items; pass include_internal=true (or the project)")
+        raise UserPermissionError("query.document_internal", id=doc_id)
     out = {"kind": "document", **{k: d[k] for k in d.keys() if d[k] not in (None, "") and k != "url_key"}}
     if d["publisher_id"]:
         p = store.db.execute("SELECT * FROM publisher WHERE id = ?", (d["publisher_id"],)).fetchone()
@@ -1074,9 +1075,9 @@ def series(store: Store, series_id: str, include_internal: bool = False, project
     """Series metadata + observations sorted by period (source per value) + linked forecasts."""
     row = _row(store, "series", series_id)
     if row is None:
-        raise LookupError(f"series {series_id} not found")
+        raise UserLookupError("query.series_not_found", id=series_id)
     if not is_visible(store, "series", row, include_internal, project):
-        raise PermissionError(f"series {series_id} is internal; pass include_internal=true (or its project)")
+        raise UserPermissionError("query.series_internal", id=series_id)
     out = {"kind": "series", **{k: row[k] for k in row.keys() if row[k] not in (None, "")}}
     if row["publisher_id"]:
         p = store.db.execute("SELECT name, type FROM publisher WHERE id = ?", (row["publisher_id"],)).fetchone()

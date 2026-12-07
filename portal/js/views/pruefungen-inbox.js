@@ -15,8 +15,10 @@
  * (POST /api/feedback {id, action: 'edit' | 'withdraw'}), und „Im Selbst-Review öffnen“; was die Session sieht, steht
  * zugeklappt unter „Für Sessions ▸“. Gestrichene Folien erscheinen unter „Erledigt“ als „gestrichen“.
  */
+// i18n: done
 import { el, emptyNote, badge, confirmDialog } from '../lib/dom.js';
 import * as fmt from '../lib/fmt.js';
+import { t, tn } from '../lib/i18n.js';
 import { api, statusBadge, copyText } from './review-ui.js';
 import { sessionOrder } from './selbstreview-uebersicht.js';
 import { anchor, shapeNode, newSvg, isShape } from './shapes.js';
@@ -34,34 +36,34 @@ export const isStale = (d) => (typeof d.stale === 'boolean' ? d.stale : ageDays(
 function ageText(d, at = d.created_at) {
   const ms = Date.now() - (utc(at)?.getTime() ?? Date.now());
   const h = ms / 3600000;
-  if (h < 1) return `${Math.max(1, Math.round(ms / 60000))} Min.`;
-  if (h < 24) return `${Math.round(h)} Std.`;
+  if (h < 1) return t('pruef.age.minutes', { n: Math.max(1, Math.round(ms / 60000)) });
+  if (h < 24) return t('pruef.age.hours', { n: Math.round(h) });
   const dd = Math.floor(h / 24);
-  return dd === 1 ? '1 Tag' : `${dd} Tage`;
+  return t('common.count.days', { n: dd, count: dd });
 }
 const stamp = (ts) => {
   const d = utc(ts);
-  return d ? `${d.toLocaleDateString('de-CH', { day: 'numeric', month: 'numeric' })} ${d.toLocaleTimeString('de-CH', { hour: '2-digit', minute: '2-digit' })}` : '';
+  return d ? `${fmt.dateLocal(d, { day: 'numeric', month: 'numeric' })} ${fmt.timeLocal(d, { hour: '2-digit', minute: '2-digit' })}` : '';
 };
-const WHO = { ai: 'Gemini', person: 'Person', owner: 'Falk' };
-const TOOL = { rect: 'Rahmen', ellipse: 'Kreis', arrow: 'Pfeil', pen: 'Skizze', text: 'Text auf der Folie' };
-const VERDICT_WORD = { ok: 'Passt', fix: 'Überarbeiten', cut: 'Gestrichen' };
+const WHO = { ai: 'Gemini', person: t('pruef.who.person'), owner: 'Falk' };   // i18n-ignore: name (owner of the archive)
+const TOOL = { rect: t('pruef.tool.rect'), ellipse: t('pruef.tool.ellipse'), arrow: t('pruef.tool.arrow'), pen: t('pruef.tool.pen'), text: t('pruef.tool.text') };
+const VERDICT_WORD = { ok: t('common.verdict.keep'), fix: t('common.verdict.revise'), cut: t('pruef.verdict.cut') };
 const pad2 = (n) => String(n).padStart(2, '0');
-const accepted = (d) => `Wie vorgeschlagen umsetzen: ${d.resolution}`;
-const REJECTED = 'Vorschlag abgelehnt: nicht umsetzen, die Folie bleibt so. Den Punkt als zurückgewiesen schliessen.';
+const accepted = (d) => `Wie vorgeschlagen umsetzen: ${d.resolution}`;   // i18n-ignore: session prompt (instruction sent to the server for the next session)
+const REJECTED = 'Vorschlag abgelehnt: nicht umsetzen, die Folie bleibt so. Den Punkt als zurückgewiesen schliessen.';   // i18n-ignore: session prompt (instruction sent to the server)
 
 /** Punkte flach aus GET /api/feedback (gruppiert je Folie) und die Notizen zum ganzen Satz (set_notes); Folien im
  *  Papierkorb fallen weg – ausser dem Punkt „gestrichen“ eines Selbst-Reviews. key: id oder (Pseudo-Punkt) Folie+Prüfung. */
 export function flatten(fb) {
   const sets = arr(fb?.set_notes).map((d) => ({ ...d, key: String(d.id),
-    slide: { ref: `${d.project ?? ''}/`, title: `Zum ganzen Satz „${d.scope_label ?? d.review_title ?? ''}“`, set: true } }));
+    slide: { ref: `${d.project ?? ''}/`, title: t('pruef.item.set_title', { name: d.scope_label ?? d.review_title ?? '' }), set: true } }));
   const slides = arr(fb?.slides).flatMap((s) => arr(s.items)
     .filter((d) => !String(s.ref).startsWith('_trash/') || d.target?.kind === 'trash')
     .map((d) => ({ ...d, key: d.id != null ? String(d.id) : `n${d.exhibit}-${d.review}`, slide: s })));
   return [...sets, ...slides];
 }
 export const isCut = (d) => d.target?.kind === 'trash';
-const SOURCES = [{ v: 'all', l: 'Alle' }, { v: 'owner', l: 'Falk (Selbst-Review)' }, { v: 'person', l: 'Personen' }, { v: 'ai', l: 'Gemini' }];
+const SOURCES = [{ v: 'all', l: t('pruef.source.all') }, { v: 'owner', l: t('pruef.source.owner') }, { v: 'person', l: t('pruef.source.person') }, { v: 'ai', l: 'Gemini' }];
 
 /** Titel von Projekten und Foliensätzen aus GET /api/exhibits (für den Pfad über dem Detail). */
 export function nameIndex(overview) {
@@ -95,7 +97,7 @@ export function mount(body, ctx, { tab, items, names, reviews = [], onChange, se
   const st = { all: [], items: [], sel: null, marked: new Set(), sort: 'new', busy: false, source: 'all', review: 'all', edit: null,
     extra: new Map() };     // review id → pseudo-points „Überarbeiten ohne Notiz“ (the server lists them only per review)
   const filters = el('div.ib-filters');
-  const listBox = el('div.ib-items.ib-items--table', { role: 'listbox', 'aria-label': 'Prüfpunkte', tabindex: '0' });
+  const listBox = el('div.ib-items.ib-items--table', { role: 'listbox', 'aria-label': t('pruef.list.aria'), tabindex: '0' });
   const tools = el('div.ib-tools');
   const detail = el('section.ib-detail', { 'aria-live': 'polite' });
   body.replaceChildren(filters, el('div.ib-split.ib-split--table', el('div.ib-list', tools, listBox), detail));
@@ -161,71 +163,71 @@ export function mount(body, ctx, { tab, items, names, reviews = [], onChange, se
       b.addEventListener('click', () => set(o.v));
       return b;
     }));
-    const von = seg(SOURCES.map((o) => ({ ...o, n: o.v === 'all' ? undefined : count(o.v) })), st.source, (v) => { st.source = v; if (v !== 'all' && v !== 'owner') st.review = 'all'; applyFilter(); }, 'Von');
+    const von = seg(SOURCES.map((o) => ({ ...o, n: o.v === 'all' ? undefined : count(o.v) })), st.source, (v) => { st.source = v; if (v !== 'all' && v !== 'owner') st.review = 'all'; applyFilter(); }, t('pruef.label.from'));
     von.dataset.tour = 'inbox-von';
     const selfIds = [...new Set(st.all.filter((d) => d.review_mode === 'self' && d.review).map((d) => String(d.review)))];
     const selfOpts = selfIds.map((id) => {
       const r = reviewOf(id);
-      const date = r?.created_at ? new Date(`${String(r.created_at).replace(' ', 'T')}Z`).toLocaleDateString('de-CH', { day: 'numeric', month: 'short' }) : '';
-      return { v: id, l: `${r?.scope_label ?? r?.title ?? `Selbst-Review ${id}`}${date ? ` · ${date}` : ''}` };
+      const date = r?.created_at ? fmt.dateLocal(new Date(`${String(r.created_at).replace(' ', 'T')}Z`), { day: 'numeric', month: 'short' }) : '';
+      return { v: id, l: `${r?.scope_label ?? r?.title ?? t('pruef.filter.self_review_id', { id })}${date ? ` · ${date}` : ''}` };
     });
     const r = st.review !== 'all' ? reviewOf(st.review) : null;
-    const order = r ? el('button.btn.btn--small', { type: 'button', title: 'Den Satz für eine Claude-Session in die Zwischenablage' }, 'Auftrag für Session kopieren') : null;
+    const order = r ? el('button.btn.btn--small', { type: 'button', title: t('pruef.filter.order_title') }, t('pruef.filter.copy_order')) : null;
     order?.addEventListener('click', () => copyText(sessionOrder(r), ctx.toast));
-    filters.replaceChildren(...[el('span.ib-flbl', 'Von'), von,
-      selfOpts.length && (st.source === 'all' || st.source === 'owner') ? el('span.ib-flbl', 'Selbst-Review') : null,
-      selfOpts.length && (st.source === 'all' || st.source === 'owner') ? seg([...selfOpts, { v: 'all', l: 'alle' }], st.review, (v) => { st.review = v; applyFilter(); loadPseudo(v); }, 'Selbst-Review') : null,
+    filters.replaceChildren(...[el('span.ib-flbl', t('pruef.label.from')), von,
+      selfOpts.length && (st.source === 'all' || st.source === 'owner') ? el('span.ib-flbl', t('pruef.label.self_review')) : null,
+      selfOpts.length && (st.source === 'all' || st.source === 'owner') ? seg([...selfOpts, { v: 'all', l: t('pruef.source.all_lower') }], st.review, (v) => { st.review = v; applyFilter(); loadPseudo(v); }, t('pruef.label.self_review')) : null,
       el('span.ib-grow'), order].filter(Boolean));
-    setHint?.(st.source === 'owner' ? 'Eigene Notizen: E bearbeiten · Z zurückziehen · J/K nächster' : null);
+    setHint?.(st.source === 'owner' ? t('pruef.page.keys_own') : null);
   }
 
   function drawTools() {
-    const sort = el('select.ib-sort', { 'aria-label': 'Sortieren' },
-      ...(tab === 'erledigt' ? [['done', 'Zuletzt erledigt']] : [['new', 'Neueste zuerst'], ['old', 'Älteste zuerst'], ['project', 'Nach Projekt']])
+    const sort = el('select.ib-sort', { 'aria-label': t('pruef.sort.aria') },
+      ...(tab === 'erledigt' ? [['done', t('pruef.sort.done')]] : [['new', t('common.sort.created_desc')], ['old', t('common.sort.created_asc')], ['project', t('pruef.sort.project')]])
         .map(([v, l]) => el('option', { value: v, selected: v === st.sort }, l)));
     sort.addEventListener('change', () => { st.sort = sort.value; applyFilter(); });
     const n = st.marked.size;
     const markable = st.items.filter((d) => d.id != null);
-    const all = decide ? el('input', { type: 'checkbox', 'aria-label': 'Alle markieren', checked: n > 0 && n === markable.length, disabled: !markable.length }) : null;
+    const all = decide ? el('input', { type: 'checkbox', 'aria-label': t('pruef.mark.all'), checked: n > 0 && n === markable.length, disabled: !markable.length }) : null;
     all?.addEventListener('change', () => { if (all.checked) markable.forEach((d) => st.marked.add(d.key)); else st.marked.clear(); draw(); });
     if (all) all.indeterminate = n > 0 && n < markable.length;
     const withProposal = st.items.filter((d) => st.marked.has(d.key) && d.resolution && d.id != null);
     const bulk = decide && n ? el('button.btn.btn--primary.btn--small', { type: 'button', disabled: !withProposal.length || st.busy,
-      title: withProposal.length < n ? `${n - withProposal.length} markierte ohne Vorschlag werden übersprungen` : 'Für alle markierten den Vorschlag der Session übernehmen' },
-    `${fmt.int(withProposal.length)} markierte wie vorgeschlagen`) : null;
+      title: withProposal.length < n ? t('pruef.mark.skipped', { n: n - withProposal.length, count: n - withProposal.length }) : t('pruef.mark.accept_all_title') },
+    t('pruef.mark.bulk', { n: fmt.int(withProposal.length), count: withProposal.length })) : null;
     bulk?.addEventListener('click', () => bulkAccept(withProposal));
     const stale = st.items.filter(isStale).length;
     if (bulk) {
-      const clear = el('button.btn.btn--ghost.btn--small', { type: 'button', 'aria-label': 'Markierung aufheben', title: 'Markierung aufheben' }, '✕');
+      const clear = el('button.btn.btn--ghost.btn--small', { type: 'button', 'aria-label': t('pruef.mark.clear'), title: t('pruef.mark.clear') }, '✕');
       clear.addEventListener('click', () => { st.marked.clear(); draw(); });
-      tools.replaceChildren(all, el('span.ib-tools__lbl', `${fmt.int(n)} markiert`), el('span.ib-grow'), bulk, clear);
+      tools.replaceChildren(all, el('span.ib-tools__lbl', t('pruef.mark.count', { n: fmt.int(n), count: n })), el('span.ib-grow'), bulk, clear);
       return;
     }
-    tools.replaceChildren(...[all, el('label.ib-tools__lbl', 'Sortieren: ', sort),
-      stale && tab !== 'erledigt' ? el('span.ib-stale', { title: `älter als ${STALE_DAYS} Tage` }, `${fmt.int(stale)} älter als ${STALE_DAYS} Tage`) : null,
-      el('span.ib-grow'), el('span.ib-tools__lbl', fmt.plural(st.items.length, 'Punkt', 'Punkte'))].filter(Boolean));
+    tools.replaceChildren(...[all, el('label.ib-tools__lbl', t('pruef.sort.label'), sort),
+      stale && tab !== 'erledigt' ? el('span.ib-stale', { title: t('pruef.stale.title', { days: STALE_DAYS }) }, t('pruef.stale.count', { n: fmt.int(stale), days: STALE_DAYS })) : null,
+      el('span.ib-grow'), el('span.ib-tools__lbl', t('common.count.items', { n: fmt.int(st.items.length), count: st.items.length }))].filter(Boolean));
   }
 
   const showVon = () => st.source === 'all';
-  const statusText = (d) => (isCut(d) ? 'gestrichen' : ({ incorporated: 'eingearbeitet', answered: 'beantwortet', rejected: 'zurückgewiesen', withdrawn: 'zurückgezogen' }[d.status] ?? d.status));
+  const statusText = (d) => (isCut(d) ? t('pruef.status.cut') : ({ incorporated: t('common.status.incorporated'), answered: t('common.status.answered'), rejected: t('common.status.declined'), withdrawn: t('pruef.status.withdrawn') }[d.status] ?? d.status));
   function statusCell(d) {
-    if (d.needs_owner_input) return badge('wartet auf dich', 'danger');
-    if (isCut(d)) return badge('gestrichen', 'outline');
+    if (d.needs_owner_input) return badge(t('pruef.status.waiting_you'), 'danger');
+    if (isCut(d)) return badge(t('pruef.status.cut'), 'outline');
     return statusBadge(d.status);
   }
   function row(d) {
     const selected = d.key === st.sel;
-    const box = decide ? el('input.ib-item__check', { type: 'checkbox', checked: st.marked.has(d.key), 'aria-label': 'Markieren', disabled: d.id == null }) : null;
+    const box = decide ? el('input.ib-item__check', { type: 'checkbox', checked: st.marked.has(d.key), 'aria-label': t('pruef.mark.one'), disabled: d.id == null }) : null;
     box?.addEventListener('click', (e) => e.stopPropagation());
     box?.addEventListener('change', () => { if (box.checked) st.marked.add(d.key); else st.marked.delete(d.key); drawTools(); });
     const ask = decide ? (d.resolution || d.text) : tab === 'erledigt' ? (isCut(d) ? d.text : (d.resolution || d.text)) : d.text;
-    const age = tab === 'erledigt' ? el('td.ib-t__age', { title: `erledigt ${stamp(d.resolved_at)}` }, ageText(d, d.resolved_at))
-      : el('td.ib-t__age', { class: `ib-t__age${isStale(d) ? ' ib-red' : ''}`, title: d.created_at ? `angelegt ${stamp(d.created_at)}` : '' }, d.created_at ? ageText(d) : '');
+    const age = tab === 'erledigt' ? el('td.ib-t__age', { title: t('pruef.age.done_at', { date: stamp(d.resolved_at) }) }, ageText(d, d.resolved_at))
+      : el('td.ib-t__age', { class: `ib-t__age${isStale(d) ? ' ib-red' : ''}`, title: d.created_at ? t('pruef.age.created_at', { date: stamp(d.created_at) }) : '' }, d.created_at ? ageText(d) : '');
     const r = el('tr.ib-row', { role: 'option', 'aria-selected': String(selected), data: { key: d.key } },
       decide ? el('td.ib-t__chk', box) : null,
       el('td.ib-t__n', d.num ?? ''),
-      showVon() ? el('td.ib-t__von', { title: d.author || WHO[d.source] }, d.source === 'owner' ? 'Falk' : (d.author || WHO[d.source])) : null,
-      el('td.ib-t__tx', { title: ask }, el('span.ib-wt', { title: d.weight === 'suggestion' ? 'Anregung' : 'Fehler' }, d.weight === 'suggestion' ? '◇' : '!'), ask),
+      showVon() ? el('td.ib-t__von', { title: d.author || WHO[d.source] }, d.source === 'owner' ? 'Falk' : (d.author || WHO[d.source])) : null,   // i18n-ignore: name (owner of the archive)
+      el('td.ib-t__tx', { title: ask }, el('span.ib-wt', { title: d.weight === 'suggestion' ? t('common.weight.suggestion') : t('common.weight.error') }, d.weight === 'suggestion' ? '◇' : '!'), ask),
       age, el('td', statusCell(d)));
     r.addEventListener('click', () => { if (st.sel !== d.key) { st.sel = d.key; st.edit = null; markSel(); drawDetail(); } });
     return r;
@@ -240,13 +242,13 @@ export function mount(body, ctx, { tab, items, names, reviews = [], onChange, se
     drawFilters();
     drawTools();
     if (!st.items.length) {
-      listBox.replaceChildren(emptyNote(decide ? 'Nichts zu entscheiden.' : tab === 'offen' ? 'Keine offenen Prüfpunkte.' : 'Noch nichts erledigt.'));
+      listBox.replaceChildren(emptyNote(decide ? t('pruef.empty.decide') : tab === 'offen' ? t('pruef.empty.open') : t('pruef.empty.done')));
     } else {
       const cols = (decide ? 1 : 0) + (showVon() ? 5 : 4);
       const groupLabel = (g) => { const pos = g.items[0]?.position ?? g.slide.position; return g.set ? g.slide.title : `${pos ? `${pad2(pos)} · ` : ''}${g.slide.title || g.slide.ref}`; };
       listBox.replaceChildren(el('table.ib-t', { class: `ib-t${showVon() ? '' : ' ib-t--novon'}${decide ? ' ib-t--chk' : ''}` },
         el('colgroup', decide ? el('col.ib-c--chk') : null, el('col.ib-c--n'), showVon() ? el('col.ib-c--von') : null, el('col'), el('col.ib-c--age'), el('col.ib-c--st')),
-        el('thead', el('tr', decide ? el('th', '') : null, el('th', '#'), showVon() ? el('th', 'Von') : null, el('th', 'Punkt'), el('th', 'Alter'), el('th', 'Status'))),
+        el('thead', el('tr', decide ? el('th', '') : null, el('th', '#'), showVon() ? el('th', t('pruef.label.from')) : null, el('th', t('pruef.col.item')), el('th', t('pruef.col.age')), el('th', t('pruef.label.status')))),
         el('tbody', st.groups.flatMap((g) => [el('tr.ib-grp', el('td', { colspan: String(cols), title: g.slide.ref }, groupLabel(g))), ...g.items.map(row)]))));
     }
     drawDetail();
@@ -254,7 +256,7 @@ export function mount(body, ctx, { tab, items, names, reviews = [], onChange, se
 
   function preview(d) {
     const s = d.slide;
-    const frame = el('div.ib-prev', s.preview ? el('img', { src: s.preview, alt: '', loading: 'lazy' }) : el('span.small.muted', 'keine Vorschau'));
+    const frame = el('div.ib-prev', s.preview ? el('img', { src: s.preview, alt: '', loading: 'lazy' }) : el('span.small.muted', t('pruef.slide.no_preview')));
     if (isShape(d.shape)) {
       const svg = newSvg();
       const own = d.source === 'owner';
@@ -264,9 +266,9 @@ export function mount(body, ctx, { tab, items, names, reviews = [], onChange, se
         : el('span.ib-pin', { class: `ib-pin${d.source === 'ai' ? ' ib-pin--ai' : ''}`, style: { left: `${a.x * 100}%`, top: `${a.y * 100}%` } }, d.author || WHO[d.source]));
     }
     frame.addEventListener('click', () => { if (s.png || s.preview) openViewer([{ png: s.png || s.preview, preview: s.preview, title: s.title || s.ref, sub: `${s.ref} · v${s.current_version}` }], 0); });
-    frame.title = 'Gross ansehen';
+    frame.title = t('pruef.slide.zoom');
     return el('div.ib-prevwrap', frame,
-      isShape(d.shape) && d.version !== s.current_version ? el('p.ib-note', `Markierung an v${d.version}, die Vorschau zeigt v${s.current_version}.`) : null);
+      isShape(d.shape) && d.version !== s.current_version ? el('p.ib-note', t('pruef.slide.mark_version', { v: d.version, current: s.current_version })) : null);
   }
 
   /** Detail einer eigenen Notiz (Mockup 05): Bearbeiten/Zurückziehen statt Übernehmen/Ablehnen, Kurzfakten, JSON zugeklappt. */
@@ -275,92 +277,93 @@ export function mount(body, ctx, { tab, items, names, reviews = [], onChange, se
     const r = d.review ? reviewOf(d.review) : null;
     const open = d.status === 'open' && d.id != null && !isCut(d);
     const pos = d.position ?? s.position;
-    const where = d.slide.set ? 'Zum ganzen Satz' : `${pos ? `Folie ${pos}` : 'Folie'}${d.version ? ` · zu v${d.version}` : ''}`;
-    const go = d.review && d.review_mode === 'self' ? el('a.btn.btn--small', { href: `#selbstreview?r=${d.review}${d.slide.set ? '' : `&e=${d.exhibit}`}` }, 'Im Selbst-Review öffnen') : null;
-    const editB = open ? el('button.btn.btn--small', { type: 'button' }, 'Bearbeiten', el('kbd.ib-kbd', 'E')) : null;
-    const wdB = open ? el('button.btn.btn--small', { type: 'button' }, 'Zurückziehen', el('kbd.ib-kbd', 'Z')) : null;
+    const where = d.slide.set ? t('pruef.own.whole_set') : `${pos ? t('pruef.own.slide_n', { pos }) : t('pruef.own.slide')}${d.version ? t('pruef.own.to_version', { v: d.version }) : ''}`;
+    const go = d.review && d.review_mode === 'self' ? el('a.btn.btn--small', { href: `#selbstreview?r=${d.review}${d.slide.set ? '' : `&e=${d.exhibit}`}` }, t('pruef.own.open_self')) : null;
+    const editB = open ? el('button.btn.btn--small', { type: 'button' }, t('common.action.edit'), el('kbd.ib-kbd', 'E')) : null;
+    const wdB = open ? el('button.btn.btn--small', { type: 'button' }, t('pruef.own.withdraw'), el('kbd.ib-kbd', 'Z')) : null;
     editB?.addEventListener('click', () => startEdit(d));
     wdB?.addEventListener('click', () => withdraw(d));
     const headRow = el('div.ib-ownhead', el('span.ib-ownhead__lbl', `${d.id != null ? `F-${d.id} · ` : ''}${where}`),
-      el('span.badge.ib-badge--own', d.needs_owner_input ? 'Urteil ohne Notiz' : 'Deine Notiz'), d.needs_owner_input ? badge('wartet auf dich', 'danger') : isCut(d) ? badge('gestrichen', 'outline') : statusBadge(d.status),
+      el('span.badge.ib-badge--own', d.needs_owner_input ? t('pruef.own.verdict_no_note') : t('pruef.own.your_note')), d.needs_owner_input ? badge(t('pruef.status.waiting_you'), 'danger') : isCut(d) ? badge(t('pruef.status.cut'), 'outline') : statusBadge(d.status),
       el('span.ib-grow'));
     const acts = go || editB ? el('div.ib-actions', go, editB, wdB) : null;
     let text;
     if (st.edit === d.key) {
-      const ta = el('textarea.input.ib-edit', { rows: 4, 'aria-label': 'Notiz bearbeiten' });
+      const ta = el('textarea.input.ib-edit', { rows: 4, 'aria-label': t('pruef.own.edit_aria') });
       ta.value = d.text ?? '';
       let weight = d.weight === 'suggestion' ? 'suggestion' : 'error';
       const wbtn = (v, l) => { const b = el('button.seg__btn', { type: 'button', role: 'radio', 'aria-checked': String(weight === v) }, l); b.addEventListener('click', () => { weight = v; wseg.querySelectorAll('button').forEach((x, i) => x.setAttribute('aria-checked', String((i === 0 ? 'error' : 'suggestion') === weight))); }); return b; };
-      const wseg = el('div.seg', { role: 'radiogroup', 'aria-label': 'Gewicht' }, wbtn('error', 'Fehler'), wbtn('suggestion', 'Anregung'));
-      const save = el('button.btn.btn--primary.btn--small', { type: 'button' }, 'Speichern');
-      const cancel = el('button.btn.btn--small', { type: 'button' }, 'Abbrechen');
+      const wseg = el('div.seg', { role: 'radiogroup', 'aria-label': t('pruef.own.weight') }, wbtn('error', t('common.weight.error')), wbtn('suggestion', t('common.weight.suggestion')));
+      const save = el('button.btn.btn--primary.btn--small', { type: 'button' }, t('common.action.save'));
+      const cancel = el('button.btn.btn--small', { type: 'button' }, t('common.action.cancel'));
       save.addEventListener('click', () => saveEdit(d, ta.value, weight));
       cancel.addEventListener('click', () => { st.edit = null; drawDetail(); });
       ta.addEventListener('keydown', (e) => {
         if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); save.click(); }
         if (e.key === 'Escape') { e.preventDefault(); cancel.click(); }
       });
-      text = el('div.ib-editbox', ta, el('div.ib-actions', wseg, el('span.ib-grow'), el('span.ib-note', '⌘↵ speichern · Esc abbrechen'), cancel, save));
+      text = el('div.ib-editbox', ta, el('div.ib-actions', wseg, el('span.ib-grow'), el('span.ib-note', t('pruef.own.edit_keys')), cancel, save));
       setTimeout(() => { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); });
     } else {
       text = el('blockquote.ib-quote', d.text || '–');
     }
-    const art = isCut(d) ? 'Folie in den Papierkorb gelegt' : `${isShape(d.shape) ? `Markierung (${TOOL[d.shape.tool] ?? d.shape.tool})` : 'Notiz'} · ${d.weight === 'suggestion' ? 'Anregung' : 'Fehler'}`;
-    const session = d.needs_owner_input ? 'fragt nach, statt zu raten' : isCut(d) ? 'nichts zu tun – die Folie liegt im Papierkorb'
-      : d.status === 'open' ? 'sichtbar seit dem Speichern; noch nicht übernommen'
-        : d.status === 'in_progress' ? `in Arbeit${d.claimed_by ? ` von ${d.claimed_by}` : ''}${d.claimed_at ? ` seit ${stamp(d.claimed_at)}` : ''} – nur noch ein Nachtrag möglich`
-          : `${statusText(d)}${d.resolved_version ? ` in v${d.resolved_version}` : ''}${d.resolution && !isCut(d) ? `: ${d.resolution}` : ''}`;
-    const kv = [['Art', art], r ? ['Selbst-Review', `${r.scope_label ?? r.title}${r.created_at ? `, ${fmt.date(String(r.created_at).replace(' ', 'T'))}` : ''}${pos ? `, Folie ${pos} von ${r.slides}` : ''}`] : null,
-      d.slide_verdict ? ['Urteil zur Folie', VERDICT_WORD[d.slide_verdict] ?? d.slide_verdict] : null, ['Session', session]].filter(Boolean);
+    const weightWord = d.weight === 'suggestion' ? t('common.weight.suggestion') : t('common.weight.error');
+    const art = isCut(d) ? t('pruef.own.art_trashed') : isShape(d.shape) ? t('pruef.own.art_mark', { tool: TOOL[d.shape.tool] ?? d.shape.tool, weight: weightWord }) : t('pruef.own.art_note', { weight: weightWord });
+    const session = d.needs_owner_input ? t('pruef.session.asks') : isCut(d) ? t('pruef.session.trashed')
+      : d.status === 'open' ? t('pruef.session.visible')
+        : d.status === 'in_progress' ? t('pruef.session.in_progress', { who: d.claimed_by ? t('pruef.session.by', { name: d.claimed_by }) : '', since: d.claimed_at ? t('pruef.session.since', { date: stamp(d.claimed_at) }) : '' })
+          : `${statusText(d)}${d.resolved_version ? t('pruef.session.in_version', { v: d.resolved_version }) : ''}${d.resolution && !isCut(d) ? `: ${d.resolution}` : ''}`;
+    const kv = [[t('pruef.own.kind'), art], r ? [t('pruef.label.self_review'), `${r.scope_label ?? r.title}${r.created_at ? `, ${fmt.date(String(r.created_at).replace(' ', 'T'))}` : ''}${pos ? t('pruef.own.slide_of', { pos, total: r.slides }) : ''}`] : null,
+      d.slide_verdict ? [t('pruef.own.slide_verdict'), VERDICT_WORD[d.slide_verdict] ?? d.slide_verdict] : null, [t('pruef.own.session'), session]].filter(Boolean);
     const json = Object.fromEntries(Object.entries(d).filter(([k]) => !['slide', 'key', 'num'].includes(k)));
-    const nachtrag = d.status === 'in_progress' ? ownInstruction(d, 'Nachtrag für die Session … (E)', 'Nachtrag senden') : null;
+    const nachtrag = d.status === 'in_progress' ? ownInstruction(d, t('pruef.own.addendum_placeholder'), t('pruef.own.addendum_send')) : null;
     return [headRow, d.slide.set ? null : el('h2.ib-title', s.title || s.ref), acts, d.slide.set ? null : preview(d), text,
       el('dl.ib-kv', kv.flatMap(([k, v]) => [el('dt', k), el('dd', v)])), nachtrag,
-      el('details.ib-json', el('summary', 'Für Sessions ▸ was ', el('code', 'fundus_feedback'), ' liefert (Text, Markierung, overlay_png)'),
+      el('details.ib-json', el('summary', tn('pruef.own.json_summary', { tool: el('code', 'fundus_feedback') })),
         el('pre', JSON.stringify(json, null, 2)))];
   }
   function ownInstruction(d, placeholder, label) {
-    const own = el('input.input.ib-own', { type: 'text', placeholder, 'aria-label': 'Eigene Vorgabe' });
+    const own = el('input.input.ib-own', { type: 'text', placeholder, 'aria-label': t('pruef.detail.own_aria') });
     const send = el('button.btn', { type: 'button' }, label);
-    send.addEventListener('click', () => { const v = own.value.trim(); if (!v) { own.focus(); return; } answer(d, v, 'Nachtrag gesendet'); });
+    send.addEventListener('click', () => { const v = own.value.trim(); if (!v) { own.focus(); return; } answer(d, v, t('pruef.toast.addendum_sent')); });
     own.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); send.click(); } if (e.key === 'Escape') own.blur(); });
     return el('div.ib-actions', own, send);
   }
 
   function drawDetail() {
     const d = cur();
-    if (!d) { detail.replaceChildren(emptyNote(st.items.length ? 'Punkt wählen.' : 'Hier erscheint der gewählte Punkt.')); return; }
+    if (!d) { detail.replaceChildren(emptyNote(st.items.length ? t('pruef.empty.pick') : t('pruef.empty.none'))); return; }
     if (d.source === 'owner') { detail.replaceChildren(...ownDetail(d).filter(Boolean)); return; }
     const s = d.slide;
     const [p, set, slug] = String(s.ref).split('/');
     const crumbs = el('div.ib-crumbs', el('a', { href: `#folien?p=${encodeURIComponent(p)}` }, names.project(p)), ' › ', names.set(p, set), ' › ', slug,
       ` · v${d.version} · ${d.author || WHO[d.source]} ${stamp(d.created_at)}`,
-      d.resolved_by && decide ? ` · Session ${d.resolved_by} fragt` : '');
-    const who = d.source === 'ai' ? 'Gemini' : (d.author || 'Person');
-    const t = d.target;
+      d.resolved_by && decide ? t('pruef.detail.session_asks', { name: d.resolved_by }) : '');
+    const who = d.source === 'ai' ? 'Gemini' : (d.author || t('pruef.who.person'));
+    const tg = d.target;
     const reviewer = el('div.ib-block',
-      el('div.ib-block__lbl', who, d.weight === 'suggestion' ? ' · Anregung' : '', d.severity ? ` · ${({ high: 'hoch', medium: 'mittel', low: 'niedrig' })[d.severity]}` : ''),
-      t ? el('div.ib-block__sub', t.kind === 'document' ? `Quelle: ${t.title || t.url || `#${t.id}`}` : `${t.label ?? t.name ?? `${t.kind} ${t.id}`}${t.value !== undefined ? ` · ${t.value}${t.unit ? ` ${t.unit}` : ''}` : ''}`) : null,
+      el('div.ib-block__lbl', who, d.weight === 'suggestion' ? ` · ${t('common.weight.suggestion')}` : '', d.severity ? ` · ${({ high: t('pruef.severity.high'), medium: t('pruef.severity.medium'), low: t('pruef.severity.low') })[d.severity]}` : ''),
+      tg ? el('div.ib-block__sub', tg.kind === 'document' ? t('pruef.detail.source', { name: tg.title || tg.url || `#${tg.id}` }) : `${tg.label ?? tg.name ?? `${tg.kind} ${tg.id}`}${tg.value !== undefined ? ` · ${tg.value}${tg.unit ? ` ${tg.unit}` : ''}` : ''}`) : null,
       el('p', d.text || '–'),
       d.note ? el('p.ib-block__note', d.note) : null,
       d.conflict ? el('p.ib-block__note', d.conflict) : null);
     const blocks = [reviewer];
     if (d.resolution) {
       blocks.push(el('div.ib-block.ib-block--prop',
-        el('div.ib-block__lbl', decide ? 'Vorschlag der Session' : `Antwort der Session · ${statusText(d)}${d.resolved_version ? ` (v${d.resolved_version})` : ''}`),
+        el('div.ib-block__lbl', decide ? t('pruef.detail.proposal') : `${t('pruef.detail.answer', { status: statusText(d) })}${d.resolved_version ? ` (v${d.resolved_version})` : ''}`),
         el('p', d.resolution)));
     }
-    if (d.instruction) blocks.push(el('div.ib-block', el('div.ib-block__lbl', 'Deine Vorgabe'), el('p', d.instruction)));
-    if (d.status === 'in_progress') blocks.push(el('p.ib-note', `In Arbeit${d.claimed_by ? ` von ${d.claimed_by}` : ''}${d.claimed_at ? ` seit ${stamp(d.claimed_at)}` : ''}.`));
+    if (d.instruction) blocks.push(el('div.ib-block', el('div.ib-block__lbl', t('pruef.detail.your_instruction')), el('p', d.instruction)));
+    if (d.status === 'in_progress') blocks.push(el('p.ib-note', t('pruef.detail.in_progress', { who: d.claimed_by ? t('pruef.session.by', { name: d.claimed_by }) : '', since: d.claimed_at ? t('pruef.session.since', { date: stamp(d.claimed_at) }) : '' })));
 
-    const own = el('input.input.ib-own', { type: 'text', placeholder: decide ? 'Eigene Vorgabe … (E)' : tab === 'offen' ? 'Vorgabe für die nächste Session … (E)' : 'Was noch fehlt … (E)', 'aria-label': 'Eigene Vorgabe' });
-    const send = el('button.btn', { type: 'button' }, decide ? 'Vorgabe senden' : tab === 'offen' ? 'Vorgabe ergänzen' : 'Wieder öffnen');
-    send.addEventListener('click', () => { const v = own.value.trim(); if (!v) { own.focus(); return; } answer(d, v, decide ? 'Vorgabe gesendet' : tab === 'offen' ? 'Vorgabe ergänzt' : 'Wieder geöffnet'); });
+    const own = el('input.input.ib-own', { type: 'text', placeholder: decide ? t('pruef.detail.ph_decide') : tab === 'offen' ? t('pruef.detail.ph_open') : t('pruef.detail.ph_done'), 'aria-label': t('pruef.detail.own_aria') });
+    const send = el('button.btn', { type: 'button' }, decide ? t('pruef.detail.send_decide') : tab === 'offen' ? t('pruef.detail.send_open') : t('pruef.detail.send_done'));
+    send.addEventListener('click', () => { const v = own.value.trim(); if (!v) { own.focus(); return; } answer(d, v, decide ? t('pruef.toast.instr_sent') : tab === 'offen' ? t('pruef.toast.instr_added') : t('pruef.toast.reopened_msg')); });
     own.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); send.click(); } if (e.key === 'Escape') own.blur(); });
     let actions;
     if (decide) {
-      const take = el('button.btn.btn--primary', { type: 'button', disabled: !d.resolution, title: d.resolution ? '' : 'Kein Vorschlag – bitte eigene Vorgabe' }, 'Übernehmen ', el('kbd.ib-kbd', 'A'));
-      const rej = el('button.btn', { type: 'button' }, 'Ablehnen ', el('kbd.ib-kbd', 'R'));
+      const take = el('button.btn.btn--primary', { type: 'button', disabled: !d.resolution, title: d.resolution ? '' : t('pruef.detail.no_proposal') }, t('pruef.detail.accept'), el('kbd.ib-kbd', 'A'));
+      const rej = el('button.btn', { type: 'button' }, t('pruef.detail.reject'), el('kbd.ib-kbd', 'R'));
       take.addEventListener('click', () => accept(d));
       rej.addEventListener('click', () => reject(d));
       actions = el('div.ib-actions', take, rej, own, send);
@@ -368,14 +371,14 @@ export function mount(body, ctx, { tab, items, names, reviews = [], onChange, se
       actions = el('div.ib-actions', own, send);
     }
     const hint = el('p.ib-note', decide
-      ? 'Nach der Entscheidung springt die Liste zum nächsten Punkt. Die nächste Session erhält die Antwort und rendert die Folie neu.'
-      : tab === 'offen' ? 'Offene Punkte arbeitet die nächste Session ab („Schau dir das Feedback zu den Folien an und verarbeite es“). Eine Vorgabe gibt ihr die Richtung.'
-        : 'Wieder öffnen: der Punkt geht mit deiner Vorgabe an die nächste Session.');
+      ? t('pruef.hint.decide')
+      : tab === 'offen' ? t('pruef.hint.open')
+        : t('pruef.hint.done'));
     detail.replaceChildren(crumbs, el('h2.ib-title', s.title || s.ref),
       el('div.ib-grid', preview(d), el('div.ib-side', ...blocks, statusRow(d))), actions, hint);
   }
-  const statusRow = (d) => el('div.ib-status', statusBadge(d.status), d.weight === 'suggestion' ? badge('Anregung', 'outline') : null,
-    el('a.small', { href: `#pruefungen?r=${d.review}`, hidden: !d.review }, 'Zur Prüfung ›'));
+  const statusRow = (d) => el('div.ib-status', statusBadge(d.status), d.weight === 'suggestion' ? badge(t('common.weight.suggestion'), 'outline') : null,
+    el('a.small', { href: `#pruefungen?r=${d.review}`, hidden: !d.review }, t('pruef.detail.to_review')));
 
   /* ------------------------------------------------------------ eigene Notizen: bearbeiten, zurückziehen */
   function startEdit(d) {
@@ -383,25 +386,25 @@ export function mount(body, ctx, { tab, items, names, reviews = [], onChange, se
     st.edit = d.key; drawDetail(); return true;
   }
   async function saveEdit(d, text, weight) {
-    const t = String(text ?? '').trim();
-    if (!t) return;
+    const txt = String(text ?? '').trim();
+    if (!txt) return;
     try {
-      const out = await api('/api/feedback', { id: d.id, action: 'edit', text: t, weight });
-      Object.assign(d, { text: out.text ?? t, weight: out.weight ?? weight });
+      const out = await api('/api/feedback', { id: d.id, action: 'edit', text: txt, weight });
+      Object.assign(d, { text: out.text ?? txt, weight: out.weight ?? weight });
       st.edit = null;
-      ctx.toast('Notiz geändert – die Session sieht die neue Fassung.');
+      ctx.toast(t('pruef.toast.note_changed'));
       draw(); onChange?.();
-    } catch (e) { ctx.toast(`Nicht gespeichert: ${e.message}`, 6000); }
+    } catch (e) { ctx.toast(t('common.error.not_saved', { msg: e.message }), 6000); }
   }
   async function withdraw(d) {
     if (!d || d.source !== 'owner' || d.status !== 'open' || d.id == null || isCut(d)) return;
-    if (!await confirmDialog({ title: 'Notiz zurückziehen?', text: `„${(d.text ?? '').slice(0, 140)}“ – die Session bekommt den Punkt nicht mehr.`, confirmLabel: 'Zurückziehen' })) return;
+    if (!await confirmDialog({ title: t('pruef.confirm.withdraw_title'), text: t('pruef.confirm.withdraw_text', { text: (d.text ?? '').slice(0, 140) }), confirmLabel: t('pruef.own.withdraw') })) return;
     try {
       await api('/api/feedback', { id: d.id, action: 'withdraw' });
-      ctx.toast('Notiz zurückgezogen.');
+      ctx.toast(t('pruef.toast.withdrawn'));
       ctx.refreshNav?.();
       advance([d.key]);
-    } catch (e) { ctx.toast(`Nicht zurückgezogen: ${e.message}`, 6000); }
+    } catch (e) { ctx.toast(t('pruef.error.not_withdrawn', { msg: e.message }), 6000); }
   }
 
   /** Nach einer Antwort: Punkt aus der Liste nehmen, den nächsten wählen, Zahlen neu laden. */
@@ -419,21 +422,21 @@ export function mount(body, ctx, { tab, items, names, reviews = [], onChange, se
     st.busy = true;
     try {
       await api('/api/feedback', { id: d.id, action: 'reopen', instruction });
-      ctx.toast(`${msg} – die nächste Session setzt es um.`);
+      ctx.toast(t('pruef.toast.answered', { msg }));
       ctx.refreshNav?.();
       if (tab === 'offen') { d.instruction = instruction; st.busy = false; const i = idx(); st.sel = st.items[i + 1]?.key ?? st.sel; draw(); onChange?.(); return; }
       advance([d.key]);
-    } catch (e) { ctx.toast(`Nicht gespeichert: ${e.message}`, 6000); } finally { st.busy = false; }
+    } catch (e) { ctx.toast(t('common.error.not_saved', { msg: e.message }), 6000); } finally { st.busy = false; }
   }
-  const accept = (d) => { if (d?.resolution) answer(d, accepted(d), 'Übernommen'); };
-  const reject = (d) => { if (d) answer(d, REJECTED, 'Abgelehnt'); };
+  const accept = (d) => { if (d?.resolution) answer(d, accepted(d), t('pruef.toast.accepted')); };
+  const reject = (d) => { if (d) answer(d, REJECTED, t('pruef.toast.rejected')); };
   async function bulkAccept(list) {
     if (!list.length || st.busy) return;
     st.busy = true; drawTools();
     const r = await decideMany(list, accepted);
     st.busy = false;
-    ctx.toast(r.failed.length ? `${fmt.int(r.ok)} übernommen, ${fmt.int(r.failed.length)} nicht gespeichert (${r.failed[0].e.message}).`
-      : `${fmt.int(r.ok)} Punkte wie vorgeschlagen weitergegeben.`, r.failed.length ? 6000 : 3500);
+    ctx.toast(r.failed.length ? t('pruef.toast.bulk_partial', { ok: fmt.int(r.ok), failed: fmt.int(r.failed.length), msg: r.failed[0].e.message })
+      : t('pruef.toast.bulk_ok', { n: fmt.int(r.ok), count: r.ok }), r.failed.length ? 6000 : 3500);
     ctx.refreshNav?.();
     advance(list.filter((d) => !r.failed.some((f) => f.d === d)).map((d) => d.key));
   }

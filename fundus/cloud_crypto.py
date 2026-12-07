@@ -30,6 +30,9 @@ from nacl.secret import SecretBox
 from nacl.signing import SigningKey, VerifyKey
 from nacl.exceptions import BadSignatureError, CryptoError as NaclCryptoError
 
+from fundus import i18n
+from fundus.i18n import UserError, UserRuntimeError
+
 MAGIC = b"FUNDUSCLOUD1\n"
 MAGIC2 = b"FUNDUSCLOUD2\n"     # format 2 (0.3.5): hybrid post-quantum seal + dual signature, see fundus/pq_crypto.py
 CHUNK = 64 * 1024
@@ -44,6 +47,14 @@ class CryptoError(Exception):
     """Decryption, unwrapping or verification failed (wrong key, tampered or truncated data, bad signature)."""
 
 
+class CryptoUserError(i18n.CodedError, CryptoError):
+    """A CryptoError with a stable code (0.3.8): the text comes from fundus/locales in the active language."""
+
+    def __init__(self, code: str, **vars):
+        self._init_coded(code, vars)
+        CryptoError.__init__(self, self.text())
+
+
 def b64(b: bytes) -> str:
     return base64.b64encode(b).decode()
 
@@ -55,7 +66,7 @@ def unb64(s: str) -> bytes:
 def norm_email(email: str) -> str:
     e = (email or "").strip().lower()
     if "@" not in e or len(e) > 254 or any(c.isspace() for c in e):
-        raise ValueError(f"keine gültige E-Mail-Adresse: '{email}'")
+        raise UserError("cloud_crypto.invalid_email", email=email)
     return e
 
 
@@ -80,10 +91,10 @@ def derive(password: str, email: str, params: dict | None = None) -> tuple[str, 
     """(auth_secret, wrap_key) for a password. auth_secret is the Firebase password (base64url, 43 chars)."""
     from argon2.low_level import Type, hash_secret_raw
     if not password:
-        raise ValueError("Passwort fehlt")
+        raise UserError("cloud_crypto.password_missing")
     p = params or KDF_VERSIONS[KDF_CURRENT]
     if p.get("alg") != "argon2id":
-        raise ValueError(f"unbekanntes KDF-Verfahren {p.get('alg')}")
+        raise UserError("cloud_crypto.unknown_kdf", alg=p.get('alg'))
     salt = hashlib.sha256(norm_email(email).encode()).digest()
     master = hash_secret_raw(password.encode("utf-8"), salt, time_cost=int(p["t"]), memory_cost=int(p["m"]),
                              parallelism=int(p["p"]), hash_len=32, type=Type.ID)
@@ -134,7 +145,7 @@ def unwrap(blob: str, key: bytes) -> dict:
     try:
         return _from_blob(SecretBox(key).decrypt(unb64(blob)))
     except (NaclCryptoError, ValueError, KeyError) as e:
-        raise CryptoError("Schlüssel lassen sich nicht entschlüsseln (falsches Passwort oder Wiederherstellungscode)") from e
+        raise CryptoUserError("cloud_crypto.unwrap_failed") from e
 
 
 def new_recovery_code() -> str:
@@ -147,11 +158,11 @@ def recovery_key(code: str) -> bytes:
     s = "".join(c for c in (code or "").upper() if c.isalnum())
     s = s.replace("0", "O").replace("1", "I").replace("8", "B")            # common misreadings (base32 has no 0/1/8)
     if len(s) != 26:
-        raise ValueError("Wiederherstellungscode: 26 Zeichen erwartet")
+        raise UserError("cloud_crypto.recovery_code_length")
     try:
         raw = base64.b32decode(s + "=" * 6)
     except ValueError as e:
-        raise ValueError("Wiederherstellungscode ungültig") from e
+        raise UserError("cloud_crypto.recovery_code_invalid") from e
     return hkdf(raw, b"fundus-cloud recovery v1")
 
 
@@ -164,7 +175,7 @@ def words() -> list[str]:
     if _words is None:
         w = [x.strip() for x in WORDS_FILE.read_text(encoding="utf-8").splitlines() if x.strip()]
         if len(w) != 256 or len({x.lower() for x in w}) != 256:
-            raise RuntimeError("Wortliste: genau 256 verschiedene Wörter erwartet")
+            raise UserRuntimeError("cloud_crypto.word_list")
         _words = w
     return _words
 
@@ -197,7 +208,7 @@ def open_key(sealed: str, ident: dict) -> bytes:
     try:
         return SealedBox(PrivateKey(unb64(ident["box_sk"]))).decrypt(unb64(sealed))
     except (NaclCryptoError, ValueError) as e:
-        raise CryptoError("Paketschlüssel nicht für diesen Empfänger") from e
+        raise CryptoUserError("cloud_crypto.key_not_for_recipient") from e
 
 
 def _pkg_seal_context(pid: str, uid: str) -> bytes:
@@ -234,21 +245,21 @@ def stream_decrypt(fin, fout, key: bytes, ad: bytes, size: int | None, progress=
     try:
         sb.crypto_secretstream_xchacha20poly1305_init_pull(state, sheader, key)
     except Exception as e:                       # noqa: BLE001 – libsodium raises various types
-        raise CryptoError("Stromkopf ungültig") from e
+        raise CryptoUserError("cloud_crypto.stream_header_invalid") from e
     while True:
         lb = fin.read(4)
         if not lb:
             break
         if final:
-            raise CryptoError("Daten nach dem letzten Block")
+            raise CryptoUserError("cloud_crypto.data_after_last_block")
         (n,) = struct.unpack(">I", lb)
         if n > CHUNK + sb.crypto_secretstream_xchacha20poly1305_ABYTES:
-            raise CryptoError("Block zu gross")
+            raise CryptoUserError("cloud_crypto.block_too_large")
         ct = fin.read(n)
         try:
             pt, tag = sb.crypto_secretstream_xchacha20poly1305_pull(state, ct, ad)
         except Exception as e:                   # noqa: BLE001
-            raise CryptoError("Block verändert oder falscher Schlüssel") from e
+            raise CryptoUserError("cloud_crypto.block_altered") from e
         fout.write(pt)
         h.update(pt)
         done += len(pt)
@@ -256,9 +267,9 @@ def stream_decrypt(fin, fout, key: bytes, ad: bytes, size: int | None, progress=
             progress(done, size or done)
         final = tag == sb.crypto_secretstream_xchacha20poly1305_TAG_FINAL
     if not final:
-        raise CryptoError("Paket unvollständig (letzter Block fehlt)")
+        raise CryptoUserError("cloud_crypto.package_incomplete")
     if size is not None and done != size:
-        raise CryptoError("Prüfsumme stimmt nicht")
+        raise CryptoUserError("cloud_crypto.checksum_mismatch")
     return h.hexdigest()
 
 
@@ -310,15 +321,15 @@ def _read_prefix(path) -> tuple[dict, bytes, bytes, int]:
     with open(path, "rb") as f:
         magic = f.read(len(MAGIC))
         if magic not in (MAGIC, MAGIC2):
-            raise CryptoError("kein Fundus-Cloud-Paket")
+            raise CryptoUserError("cloud_crypto.not_a_package")
         (n,) = struct.unpack(">I", f.read(4))
         if n > 1 << 20:
-            raise CryptoError("Paketkopf zu gross")
+            raise CryptoUserError("cloud_crypto.header_too_large")
         hbytes = f.read(n)
         if magic == MAGIC2:
             (m,) = struct.unpack(">I", f.read(4))
             if m > 1 << 16:
-                raise CryptoError("Signatur zu gross")
+                raise CryptoUserError("cloud_crypto.signature_too_large")
             sig = f.read(m)
         else:
             sig = f.read(64)
@@ -326,9 +337,9 @@ def _read_prefix(path) -> tuple[dict, bytes, bytes, int]:
     try:
         hdr = json.loads(hbytes)
     except ValueError as e:
-        raise CryptoError("Paketkopf unlesbar") from e
+        raise CryptoUserError("cloud_crypto.header_unreadable") from e
     if hdr.get("format", 1) != (2 if magic == MAGIC2 else 1):
-        raise CryptoError("Paketformat und Kopf widersprechen sich")
+        raise CryptoUserError("cloud_crypto.format_mismatch")
     return hdr, hbytes, sig, pos
 
 
@@ -336,7 +347,7 @@ def verify_header(hbytes: bytes, sig: bytes, sign_pk: str) -> None:
     try:
         VerifyKey(unb64(sign_pk)).verify(hbytes, sig)
     except (BadSignatureError, ValueError) as e:
-        raise CryptoError("Signatur ungültig: das Paket stammt nicht vom erwarteten Absender oder wurde verändert") from e
+        raise CryptoUserError("cloud_crypto.signature_invalid") from e
 
 
 def decrypt_file(src, dst, ident: dict, sealed_key: str, sender, progress=None) -> dict:
@@ -352,17 +363,16 @@ def decrypt_file(src, dst, ident: dict, sealed_key: str, sender, progress=None) 
         try:
             sigobj = json.loads(sig)
         except ValueError as e:
-            raise CryptoError("Signatur unlesbar") from e
+            raise CryptoUserError("cloud_crypto.signature_unreadable") from e
         pq.verify(hbytes, sigobj, pub, "package")
         try:
             sealed = json.loads(sealed_key)
         except (ValueError, TypeError) as e:
-            raise CryptoError("Paketschlüssel unlesbar") from e
+            raise CryptoUserError("cloud_crypto.key_unreadable") from e
         key = pq.open_sealed(sealed, ident, _pkg_seal_context(str(hdr.get("package_id") or ""), str(ident.get("uid") or "")))
     else:
         if pub.get("dsa_pk"):
-            raise CryptoError("Herabstufung erkannt: der Absender hat quantensichere Schlüssel, das Paket ist aber "
-                              "nur klassisch gesichert")
+            raise CryptoUserError("cloud_crypto.downgrade")
         verify_header(hbytes, sig, pub["sign_pk"])
         key = open_key(sealed_key, ident)
     ad = hashlib.sha256(hbytes).digest()
@@ -371,7 +381,7 @@ def decrypt_file(src, dst, ident: dict, sealed_key: str, sender, progress=None) 
             fin.seek(pos)
             sha = stream_decrypt(fin, fout, key, ad, hdr.get("size"), progress)
         if sha != hdr.get("sha256"):
-            raise CryptoError("Prüfsumme stimmt nicht")
+            raise CryptoUserError("cloud_crypto.checksum_mismatch")
     except BaseException:
         dst.unlink(missing_ok=True)
         raise

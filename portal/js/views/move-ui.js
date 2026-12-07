@@ -4,8 +4,10 @@
  * neues), für ein Projekt das Projekt, in das es übernommen wird. trashAsk: Bestätigung „in den Papierkorb“.
  * Ausführen: POST /api/exhibits/move {target, refs, to} bzw. POST /api/trash {action: 'trash', target, refs}.
  */
+// i18n: done
 import { el, headline, confirmDialog } from '../lib/dom.js';
 import * as fmt from '../lib/fmt.js';
+import { t } from '../lib/i18n.js';
 
 const arr = (v) => (Array.isArray(v) ? v : []);
 const pname = (p) => p.title || p.project;
@@ -25,32 +27,32 @@ export function moveDialog({ mode, projects, from, what }) {
   return new Promise((resolve) => {
     const dlg = el('dialog.dialog.mv-dialog');
     const others = arr(projects).filter((p) => mode === 'slides' || p.project !== from.project);
-    const psel = el('select.input', { 'aria-label': 'Projekt' }, others.map((p) => el('option', { value: p.project }, `${pname(p)}${p.title ? ` (${p.project})` : ''}`)),
-      mode === 'set' ? el('option', { value: '__new' }, '+ neues Projekt …') : null);
+    const psel = el('select.input', { 'aria-label': t('heute.move.project') }, others.map((p) => el('option', { value: p.project }, `${pname(p)}${p.title ? ` (${p.project})` : ''}`)),
+      mode === 'set' ? el('option', { value: '__new' }, t('heute.move.new_project_option')) : null);
     psel.value = mode === 'slides' ? from.project : (others[0]?.project ?? '__new');
-    const newp = el('input.input', { type: 'text', placeholder: 'Kennung des neuen Projekts, z. B. kunde-strategie-2027', hidden: true, 'aria-label': 'Neues Projekt' });
-    const ssel = el('select.input', { 'aria-label': 'Foliensatz' });
+    const newp = el('input.input', { type: 'text', placeholder: t('heute.move.new_project_placeholder'), hidden: true, 'aria-label': t('heute.move.new_project') });
+    const ssel = el('select.input', { 'aria-label': t('heute.move.set') });
     const fillSets = () => {
       const p = arr(projects).find((x) => x.project === psel.value);
       ssel.replaceChildren(...arr(p?.sets).map((s) => el('option', { value: s.slug, disabled: mode === 'slides' && p.project === from.project && String(s.id) === String(from.set) },
-        `${s.title || s.slug}${s.is_default ? ' (Hauptfoliensatz)' : ''}${s.locked ? ' – gesperrt' : ''}`)));
+        `${s.title || s.slug}${s.is_default ? t('heute.move.main_set_suffix') : ''}${s.locked ? t('heute.move.locked_suffix') : ''}`)));
       const first = [...ssel.options].find((o) => !o.disabled);
       if (first) ssel.value = first.value;
     };
     psel.addEventListener('change', () => { newp.hidden = psel.value !== '__new'; if (mode === 'slides') fillSets(); });
     if (mode === 'slides') fillSets();
     newp.hidden = psel.value !== '__new';
-    const ok = el('button.btn.btn--primary', { type: 'button' }, mode === 'project' ? 'Übernehmen' : 'Verschieben');
-    const no = el('button.btn', { type: 'button' }, 'Abbrechen');
-    const title = { slides: `${what} verschieben`, set: 'Foliensatz in ein anderes Projekt verschieben', project: 'Projekt in ein anderes übernehmen' }[mode];
+    const ok = el('button.btn.btn--primary', { type: 'button' }, mode === 'project' ? t('heute.move.merge') : t('heute.move.move'));
+    const no = el('button.btn', { type: 'button' }, t('common.action.cancel'));
+    const title = { slides: t('heute.move.title_slides', { what }), set: t('heute.move.title_set'), project: t('heute.move.title_project') }[mode];
     const text = {
-      slides: 'Die Folien wechseln in den gewählten Foliensatz, auch in ein anderes Projekt. Die Dateien bleiben im Projektordner; wird die Folie dort neu gerendert, landet die neue Version am neuen Ort.',
-      set: 'Der Foliensatz mit allen Folien und Decks wechselt das Projekt. Neue Renders im alten Ordner landen weiterhin in diesem Foliensatz.',
-      project: 'Alle Foliensätze wechseln ins gewählte Projekt; die Folien des Hauptfoliensatzes kommen in dessen Hauptfoliensatz. Das Projekt verschwindet danach aus der Liste.',
+      slides: t('heute.move.text_slides'),
+      set: t('heute.move.text_set'),
+      project: t('heute.move.text_project'),
     }[mode];
     dlg.append(el('div.dialog__body', headline('h3', title), el('p.secondary', text),
-      el('label.mv-row', el('span.label', mode === 'project' ? 'Übernehmen in' : 'Projekt'), psel, newp),
-      mode === 'slides' ? el('label.mv-row', el('span.label', 'Foliensatz'), ssel) : null,
+      el('label.mv-row', el('span.label', mode === 'project' ? t('heute.move.merge_into') : t('heute.move.project')), psel, newp),
+      mode === 'slides' ? el('label.mv-row', el('span.label', t('heute.move.set')), ssel) : null,
       el('div.row.dialog__actions', no, ok)));
     const done = (v) => { dlg.close(); dlg.remove(); resolve(v); };
     ok.addEventListener('click', () => {
@@ -68,22 +70,24 @@ export function moveDialog({ mode, projects, from, what }) {
 
 /** Bestätigen und in den Papierkorb legen; gibt die Antwort des Servers zurück oder null. */
 export async function trashAsk(ctx, { target, refs, label }) {
-  const t = { slide: refs.length > 1 ? `${fmt.int(refs.length)} Folien` : 'Folie', set: 'Foliensatz', project: 'Projekt' }[target];
-  const extra = { slide: '', set: ' mit allen Folien und Decks', project: ' mit allen Foliensätzen, Folien und Decks (die Belege des Projekts – Datenpunkte, Dokumente – bleiben)' }[target];
-  if (!await confirmDialog({ title: `${t} in den Papierkorb?`, text: `„${label}“${extra} kommt in den Papierkorb und verschwindet aus Suche, Decks und gespeicherten Suchen. Nach 30 Tagen wird es endgültig gelöscht; bis dahin lässt es sich im Papierkorb wiederherstellen.`, confirmLabel: 'In den Papierkorb' })) return null;
+  const many = target === 'slide' && refs.length > 1;
+  const nv = { n: fmt.int(refs.length) };
+  const title = { slide: many ? t('heute.trash.title_slides', nv) : t('heute.trash.title_slide'), set: t('heute.trash.title_set'), project: t('heute.trash.title_project') }[target];
+  const text = { slide: t('heute.trash.text_slide', { label }), set: t('heute.trash.text_set', { label }), project: t('heute.trash.text_project', { label }) }[target];
+  if (!await confirmDialog({ title, text, confirmLabel: t('heute.trash.confirm') })) return null;
   try {
     const r = await post('/api/trash', { action: 'trash', target, refs });
-    ctx.toast(`${t} im Papierkorb – wiederherstellen unter „Papierkorb“.`, 5000);
+    ctx.toast({ slide: many ? t('heute.trash.done_slides', nv) : t('heute.trash.done_slide'), set: t('heute.trash.done_set'), project: t('heute.trash.done_project') }[target], 5000);
     ctx.refreshNav?.();
     return r;
-  } catch (e) { ctx.toast(`Nicht gelöscht: ${e.message}`, 7000); return null; }
+  } catch (e) { ctx.toast(t('common.error.not_deleted', { msg: e.message }), 7000); return null; }
 }
 
 export async function moveRun(ctx, { target, refs, to }) {
   try {
     const r = await post('/api/exhibits/move', { target, refs, to });
-    ctx.toast(target === 'slide' ? `${fmt.int(arr(r.moved).length)} Folien verschoben nach ${to}.` : `Verschoben nach ${to}.`, 5000);
+    ctx.toast(target === 'slide' ? t('heute.move.done_slides', { n: fmt.int(arr(r.moved).length), count: arr(r.moved).length, to }) : t('heute.move.done', { to }), 5000);
     ctx.refreshNav?.();
     return r;
-  } catch (e) { ctx.toast(`Nicht verschoben: ${e.message}`, 7000); return null; }
+  } catch (e) { ctx.toast(t('heute.move.not_moved', { msg: e.message }), 7000); return null; }
 }

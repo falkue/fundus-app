@@ -14,7 +14,9 @@
  * V R C A P T Werkzeuge (C = Kreis; O ist die Übersicht), H Markierungen ausblenden solange gedrückt, G andere Beiträge,
  * L Anordnung, O Übersicht. Esc verlässt den Modus nie.
  */
+// i18n: done
 import { el } from '../lib/dom.js';
+import { t, tn } from '../lib/i18n.js';
 import { openMenu } from '../lib/menu.js';
 import { createDraw, shortText } from '../review-kit/draw.js';
 import { createPanel } from '../review-kit/panel.js';
@@ -38,31 +40,31 @@ async function api(path, body) {
 }
 
 export const TOOLS = [
-  { t: null, key: 'v', label: 'Zeiger', ic: 'v' },
-  { t: 'rect', key: 'r', label: 'Rahmen', ic: 'r' },
-  { t: 'ellipse', key: 'c', label: 'Kreis', ic: 'o' },
-  { t: 'arrow', key: 'a', label: 'Pfeil', ic: 'a' },
-  { t: 'pen', key: 'p', label: 'Stift', ic: 'p' },
-  { t: 'text', key: 't', label: 'Text', ic: 't' },
+  { t: null, key: 'v', label: t('selbst.tool.pointer'), ic: 'v' },
+  { t: 'rect', key: 'r', label: t('selbst.tool.rect'), ic: 'r' },
+  { t: 'ellipse', key: 'c', label: t('selbst.tool.ellipse'), ic: 'o' },
+  { t: 'arrow', key: 'a', label: t('selbst.tool.arrow'), ic: 'a' },
+  { t: 'pen', key: 'p', label: t('selbst.tool.pen'), ic: 'p' },
+  { t: 'text', key: 't', label: t('selbst.tool.text'), ic: 't' },
 ];
-const TOOL_WORD = { rect: 'Rahmen', ellipse: 'Kreis', arrow: 'Pfeil', pen: 'Skizze', text: 'Text auf der Folie' };
-export const VERDICT = { ok: ['Passt', 'ok'], fix: ['Überarbeiten', 'fix'], cut: ['Gestrichen', 'cut'] };
+const TOOL_WORD = { rect: t('selbst.tool.rect'), ellipse: t('selbst.tool.ellipse'), arrow: t('selbst.tool.arrow'), pen: t('selbst.tool.sketch'), text: t('selbst.tool.text_on_slide') };
+export const VERDICT = { ok: [t('common.verdict.keep'), 'ok'], fix: [t('common.verdict.revise'), 'fix'], cut: [t('selbst.verdict.cut_done'), 'cut'] };
 const OWN_STATUS = {
-  open: ['offen', 'warning'], in_progress: ['in Arbeit', 'accent'], incorporated: ['eingearbeitet', 'success'],
-  answered: ['beantwortet', 'outline'], rejected: ['zurückgewiesen', 'outline'], decision: ['deine Entscheidung', 'danger'],
+  open: [t('common.status.open'), 'warning'], in_progress: [t('common.status.in_progress'), 'accent'], incorporated: [t('common.status.incorporated'), 'success'],
+  answered: [t('common.status.answered'), 'outline'], rejected: [t('common.status.declined'), 'outline'], decision: [t('selbst.status.your_decision'), 'danger'],
 };
 const isOwn = (d) => d.source === 'owner' && d.target?.kind !== 'trash' && d.status !== 'withdrawn';
 
 function statusChip(d) {
-  const [t, tone] = OWN_STATUS[d.status] ?? [d.status, 'outline'];
-  const word = d.status === 'incorporated' && d.resolved_version ? `${t} in v${d.resolved_version}` : t;
+  const [label, tone] = OWN_STATUS[d.status] ?? [d.status, 'outline'];
+  const word = d.status === 'incorporated' && d.resolved_version ? t('selbst.status.in_version', { status: label, v: d.resolved_version }) : label;
   return el('span.badge', { class: `badge badge--${tone}` }, word);
 }
-const weightSign = (d) => el('span.sr-wt', { title: d.weight === 'suggestion' ? 'Anregung' : 'Fehler' }, d.weight === 'suggestion' ? '◇' : '!');
+const weightSign = (d) => el('span.sr-wt', { title: d.weight === 'suggestion' ? t('common.weight.suggestion') : t('common.weight.error') }, d.weight === 'suggestion' ? '◇' : '!');
 
 export function render(root, ctxIn) {
   // plain notices replace a visible undo notice instead of overlapping it
-  const ctx = { ...ctxIn, toast: (t, ms) => { st?.toast?.dismiss(); ctxIn.toast(t, ms); } };
+  const ctx = { ...ctxIn, toast: (msg, ms) => { st?.toast?.dismiss(); ctxIn.toast(msg, ms); } };
   const hp = new URLSearchParams(location.hash.split('?')[1] ?? '');
   const rid = hp.get('r');
   const shell = document.getElementById('shell');
@@ -72,7 +74,7 @@ export function render(root, ctxIn) {
   const cleanups = [];
   const done = () => { alive = false; cleanups.forEach((f) => { try { f(); } catch { /* weiter aufräumen */ } }); shell?.classList.remove('shell--focus'); root.classList.remove('sr'); };
   if (!rid) {
-    root.append(el('div.sr-empty', el('h1', 'Selbst-Review'), el('p', 'Kein Selbst-Review gewählt. Starten in ', el('a', { href: '#folien' }, 'Folien'), ' über „Prüfen ▾“.')));
+    root.append(el('div.sr-empty', el('h1', t('selbst.label.self_review')), el('p', tn('selbst.empty.none', { link: el('a', { href: '#folien' }, t('selbst.empty.slides_link')) }))));
     return done;
   }
 
@@ -85,7 +87,7 @@ export function render(root, ctxIn) {
 
   // ------------------------------------------------------------------ Gerüst
   const bar = el('header.sr-bar');
-  const strip = el('nav.sr-strip', { 'aria-label': 'Folien' });
+  const strip = el('nav.sr-strip', { 'aria-label': t('selbst.label.slides') });
   const pane = el('div.sr-pane');
   const work = el('div.sr-work', strip, pane);
   root.append(bar, work);
@@ -97,9 +99,9 @@ export function render(root, ctxIn) {
   const verBanner = el('div.sr-verbanner', { hidden: true });
   const frame = el('div.rk-frame', img, marks, pins, verBanner);
   const stage = el('div.sr-stage', frame);
-  const verdict = el('div.sr-verdict', { role: 'toolbar', 'aria-label': 'Urteil zur Folie', 'data-tour': 'sr-verdict' });
+  const verdict = el('div.sr-verdict', { role: 'toolbar', 'aria-label': t('selbst.verdict.aria'), 'data-tour': 'sr-verdict' });
   const notesHead = el('div.sr-notes__head');
-  const tabs = el('div.rk-tabs', { role: 'tablist', 'aria-label': 'Notizbereich' });
+  const tabs = el('div.rk-tabs', { role: 'tablist', 'aria-label': t('selbst.notes.aria') });
   const collapsedLine = el('div.rk-collapsed');
   const list = el('div.rk-list', { role: 'list' });
   const notes = el('div.sr-notes', { 'data-tour': 'sr-notes' }, notesHead, tabs, collapsedLine, list);
@@ -114,7 +116,7 @@ export function render(root, ctxIn) {
   let fieldKey = null;
   const draw = createDraw({
     frame, img,
-    strings: { done: 'Fertig', discard: 'Verwerfen', undo: 'Letzten Strich zurück', bar: 'Skizze' },
+    strings: { done: t('kit.sketch.done'), discard: t('kit.sketch.discard'), undo: t('kit.sketch.undo'), bar: t('kit.sketch.bar') },
     onShape: (shape) => onShape(shape),
     onCancel: () => {},
   });
@@ -172,39 +174,39 @@ export function render(root, ctxIn) {
     const r = st.review;
     const s = cur();
     const backHref = r ? `#folien?p=${encodeURIComponent(r.project)}${r.set_id ? `&set=${r.set_id}` : ''}${s ? `&e=${s.id}` : ''}` : '#folien';
-    const prev = el('button.btn.btn--small.sr-nav', { type: 'button', title: 'Vorige Folie (K, ←)', 'aria-label': 'Vorige Folie', disabled: st.n <= (st.slides[0]?.position ?? 1) }, '←');
-    const next = el('button.btn.btn--small.sr-nav', { type: 'button', title: 'Nächste Folie (J, →)', 'aria-label': 'Nächste Folie', disabled: st.n >= (st.slides[st.slides.length - 1]?.position ?? 1) }, '→');
+    const prev = el('button.btn.btn--small.sr-nav', { type: 'button', title: t('selbst.nav.prev_title'), 'aria-label': t('selbst.nav.prev'), disabled: st.n <= (st.slides[0]?.position ?? 1) }, '←');
+    const next = el('button.btn.btn--small.sr-nav', { type: 'button', title: t('selbst.nav.next_title'), 'aria-label': t('selbst.nav.next'), disabled: st.n >= (st.slides[st.slides.length - 1]?.position ?? 1) }, '→');
     prev.addEventListener('click', () => go(-1, true));
     next.addEventListener('click', () => go(1, true));
-    const tools = el('div.sr-tools', { role: 'group', 'aria-label': 'Werkzeuge', 'data-tour': 'sr-tools' }, TOOLS.map((x) => {
+    const tools = el('div.sr-tools', { role: 'group', 'aria-label': t('selbst.bar.tools'), 'data-tour': 'sr-tools' }, TOOLS.map((x) => {
       const b = el('button.sr-tool', { type: 'button', 'aria-pressed': String(st.tool === x.t), title: `${x.label} (${x.key.toUpperCase()})`, disabled: st.mode !== 'review' || st.tab === 'set' && x.t !== null },
         el('i', { class: `sr-tic sr-tic--${x.ic}`, 'aria-hidden': 'true' }), el('span.sr-tool__l', x.label), el('kbd', x.key.toUpperCase()));
       b.addEventListener('click', () => setTool(x.t));
       return b;
     }));
     const n = doneCount();
-    const prog = el('span.sr-prog', { title: `${n} von ${total()} Folien durchgesehen` },
-      el('i', { style: { '--p': `${Math.round(100 * n / Math.max(1, total()))}%` } }), el('span.sr-prog__long', `${n} von ${total()} durchgesehen`), el('span.sr-prog__short', `${n}/${total()}`));
-    const ov = el('button.btn.btn--small', { type: 'button', title: 'Übersicht und Abschluss (O)', class: `btn btn--small${st.mode === 'overview' ? ' btn--primary' : ''}` }, 'Übersicht');
+    const prog = el('span.sr-prog', { title: t('selbst.bar.progress_title', { n, total: total() }) },
+      el('i', { style: { '--p': `${Math.round(100 * n / Math.max(1, total()))}%` } }), el('span.sr-prog__long', t('selbst.bar.progress', { n, total: total() })), el('span.sr-prog__short', `${n}/${total()}`));
+    const ov = el('button.btn.btn--small', { type: 'button', title: t('selbst.bar.overview_title'), class: `btn btn--small${st.mode === 'overview' ? ' btn--primary' : ''}` }, t('selbst.bar.overview'));
     ov.addEventListener('click', () => setMode(st.mode === 'overview' ? 'review' : 'overview'));
     const lay = panel?.mode ?? 'dock';
-    const side = el('button.sr-lay', { type: 'button', 'aria-pressed': String(lay === 'side'), title: 'Notizen rechts (L)', 'aria-label': 'Notizen rechts' }, '▥');
-    const dock = el('button.sr-lay', { type: 'button', 'aria-pressed': String(lay === 'dock'), title: 'Notizen unten (L)', 'aria-label': 'Notizen unten' }, '▤');
+    const side = el('button.sr-lay', { type: 'button', 'aria-pressed': String(lay === 'side'), title: t('selbst.bar.side_title'), 'aria-label': t('selbst.bar.side') }, '▥');
+    const dock = el('button.sr-lay', { type: 'button', 'aria-pressed': String(lay === 'dock'), title: t('selbst.bar.dock_title'), 'aria-label': t('selbst.bar.dock') }, '▤');
     side.addEventListener('click', () => setLayout('side'));
     dock.addEventListener('click', () => setLayout('dock'));
-    const more = el('button.btn.btn--small', { type: 'button', 'aria-haspopup': 'menu', 'aria-label': 'Mehr', title: 'Abschliessen, Auftrag, Tasten' }, '⋯');
+    const more = el('button.btn.btn--small', { type: 'button', 'aria-haspopup': 'menu', 'aria-label': t('common.action.more'), title: t('selbst.bar.more_title') }, '⋯');
     more.addEventListener('click', () => openMenu(more, [
-      ['Übersicht und Abschluss', () => setMode('overview'), false, { kbd: 'O' }],
-      ['Auftrag für Session kopieren', () => copyOrder()],
-      ['Tasten …', () => keyHelp()],
+      [t('selbst.overview.title'), () => setMode('overview'), false, { kbd: 'O' }],
+      [t('selbst.order.copy'), () => copyOrder()],
+      [t('selbst.bar.keys'), () => keyHelp()],
       ['—'],
-      ['Selbst-Review abschliessen', () => setMode('overview')],
+      [t('selbst.close.action'), () => setMode('overview')],
     ]));
     bar.replaceChildren(
-      el('a.btn.btn--ghost.btn--small.sr-back', { href: backHref, title: 'Zurück zum Foliensatz' }, '‹ Foliensatz'),
-      el('span.sr-crumb', el('span.sr-crumb__lbl', 'Selbst-Review'), el('b', { title: r?.title ?? '' }, r ? (r.scope_label ?? r.title) : '…')),
+      el('a.btn.btn--ghost.btn--small.sr-back', { href: backHref, title: t('selbst.nav.back_set_title') }, t('selbst.nav.back_set')),
+      el('span.sr-crumb', el('span.sr-crumb__lbl', t('selbst.label.self_review')), el('b', { title: r?.title ?? '' }, r ? (r.scope_label ?? r.title) : '…')),
       el('span.sr-sep'), prev, el('span.sr-pos', `${st.n ?? '–'} / ${total() || '–'}`), next, el('span.sr-sep'),
-      tools, el('span.sr-grow'), prog, ov, el('span.sr-layseg', { role: 'group', 'aria-label': 'Anordnung' }, side, dock), more);
+      tools, el('span.sr-grow'), prog, ov, el('span.sr-layseg', { role: 'group', 'aria-label': t('selbst.bar.layout') }, side, dock), more);
   }
 
   // ------------------------------------------------------------------ Folienleiste
@@ -213,7 +215,7 @@ export function render(root, ctxIn) {
       const v = verdictOf(s.position);
       const c = st.ownCount.get(s.id) ?? 0;
       const b = el('button.sr-th', { type: 'button', class: `sr-th${s.position === st.n ? ' is-cur' : ''}${v === 'cut' ? ' is-cut' : ''}`,
-        title: `Folie ${s.position}: ${s.title || s.slug}${v ? ` · ${VERDICT[v][0]}` : ''}`, 'aria-current': s.position === st.n ? 'true' : null, data: { pos: String(s.position) } },
+        title: `${t('selbst.strip.thumb', { n: s.position, title: s.title || s.slug })}${v ? ` · ${VERDICT[v][0]}` : ''}`, 'aria-current': s.position === st.n ? 'true' : null, data: { pos: String(s.position) } },
       el('img', { src: s.current_preview || s.preview || '', alt: '', loading: 'lazy', draggable: 'false' }),
       el('span.sr-th__n', String(s.position)),
       c ? el('span.sr-th__c', String(c)) : null,
@@ -235,13 +237,13 @@ export function render(root, ctxIn) {
       return b;
     };
     verdict.replaceChildren(
-      el('span.sr-verdict__lbl', `Folie ${s?.position ?? '–'}`),
-      vb('1', 'ok', 'Passt', 'Durchgesehen – ändert keine Prüfstufe'),
-      vb('2', 'fix', 'Überarbeiten', 'Durchgesehen mit Merker – die Notiz ist nicht Pflicht'),
-      vb('3', 'cut', 'Streichen', 'In den Papierkorb (30 Tage wiederherstellbar)', el('span.sr-vb__ic', { 'aria-hidden': 'true' }, '🗑')),
+      el('span.sr-verdict__lbl', t('selbst.label.slide_n', { n: s?.position ?? '–' })),
+      vb('1', 'ok', t('common.verdict.keep'), t('selbst.verdict.keep_title')),
+      vb('2', 'fix', t('common.verdict.revise'), t('selbst.verdict.revise_title')),
+      vb('3', 'cut', t('common.verdict.cut'), t('selbst.verdict.cut_title'), el('span.sr-vb__ic', { 'aria-hidden': 'true' }, '🗑')),
       el('span.sr-grow'),
-      el('span.sr-hint', st.tool === 'pen' || st.pending?.tool === 'pen' ? '✎ Pencil, Maus oder Finger zeichnen · ' : '',
-        'Urteil → nächste Folie · ', el('kbd', 'N'), ' Notiz · ', el('kbd', 'J'), ' nächste · ', el('kbd', 'K'), ' vorige'));
+      el('span.sr-hint', st.tool === 'pen' || st.pending?.tool === 'pen' ? t('selbst.hint.draw') : '',
+        tn('selbst.hint.keys', { n: el('kbd', 'N'), j: el('kbd', 'J'), k: el('kbd', 'K') })));
   }
 
   // ------------------------------------------------------------------ Bühne und Markierungen
@@ -255,9 +257,9 @@ export function render(root, ctxIn) {
       const v = arr(ex?.versions).find((x) => x.n === st.viewVersion);
       if (v?.urls?.png || v?.urls?.preview) {
         src = v.urls.png || v.urls.preview;
-        const back = el('button.btn.btn--small', { type: 'button' }, `zurück zu v${s.current}`);
+        const back = el('button.btn.btn--small', { type: 'button' }, t('selbst.version.back', { v: s.current }));
         back.addEventListener('click', () => { st.viewVersion = null; showImage(); drawMarks(); });
-        verBanner.replaceChildren(el('span', `zeigt v${st.viewVersion} – die Markierung gehört zu dieser Version`), back);
+        verBanner.replaceChildren(el('span', t('selbst.version.showing', { v: st.viewVersion })), back);
         verBanner.hidden = false;
       }
     }
@@ -299,8 +301,8 @@ export function render(root, ctxIn) {
     if (st.pending && !st.viewVersion) {
       marks.append(shapeNode(st.pending, 'shape sr-pending'));
       const a = anchor(st.pending);
-      const t = st.pending.tool === 'text' ? shortText(field?.value) || 'Text …' : null;
-      pins.append(...pin(a.x, a.y, String(own.length + 1), 'sr-pin--pending', null, t));
+      const label = st.pending.tool === 'text' ? shortText(field?.value) || t('selbst.marks.text_pending') : null;
+      pins.append(...pin(a.x, a.y, String(own.length + 1), 'sr-pin--pending', null, label));
     }
   }
 
@@ -308,18 +310,19 @@ export function render(root, ctxIn) {
   function drawTabs(d, own) {
     const counts = { slide: own.length, set: st.setNotes.length, src: arr(d?.sources).length, data: arr(d?.data).length + arr(d?.numbers).length };
     const tab = (id, label) => {
-      const t = el('span', { role: 'tab', tabindex: '0', 'aria-selected': String(st.tab === id), class: st.tab === id ? 'on' : null }, label, el('span.sr-tabc', String(counts[id])));
+      const tb = el('span', { role: 'tab', tabindex: '0', 'aria-selected': String(st.tab === id), class: st.tab === id ? 'on' : null }, label, el('span.sr-tabc', String(counts[id])));
       const pick = () => setTab(id);
-      t.addEventListener('click', pick);
-      t.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } });
-      return t;
+      tb.addEventListener('click', pick);
+      tb.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } });
+      return tb;
     };
-    tabs.replaceChildren(tab('slide', 'Folie'), tab('set', 'Zum ganzen Satz'), tab('src', 'Quellen'), tab('data', 'Daten'));
-    const listBtn = el('button.btn.btn--small', { type: 'button' }, 'Liste ▾');
+    tabs.replaceChildren(tab('slide', t('selbst.label.slide')), tab('set', t('selbst.tab.set')), tab('src', t('selbst.tab.sources')), tab('data', t('selbst.tab.data')));
+    const listBtn = el('button.btn.btn--small', { type: 'button' }, t('selbst.notes.list'));
     listBtn.addEventListener('click', () => { notes.classList.remove('rk-notes--collapsed'); });
     const others = itemsOf(cur()?.id).others.length;
-    collapsedLine.replaceChildren(el('span.sr-verdict__lbl', `Folie ${st.n}`),
-      el('span', `${own.length} ${own.length === 1 ? 'Notiz' : 'Notizen'}${others ? ` · ${others} andere` : ''}`), el('span.sr-grow'), listBtn);
+    const noteCount = t('common.count.notes', { n: own.length, count: own.length });
+    collapsedLine.replaceChildren(el('span.sr-verdict__lbl', t('selbst.label.slide_n', { n: st.n })),
+      el('span', others ? t('selbst.notes.with_others', { notes: noteCount, n: others, count: others }) : noteCount), el('span.sr-grow'), listBtn);
   }
   async function drawNotes() {
     const s = cur();
@@ -328,40 +331,40 @@ export function render(root, ctxIn) {
     const { own, others } = itemsOf(s.id);
     const ex = st.exData.get(s.id);
     const curV = arr(ex?.versions).find((x) => x.n === s.current);
-    notesHead.replaceChildren(el('div.sr-notes__meta', `Folie ${s.position} · v${s.current}${s.current > s.version && curV?.created_at ? ` · neu seit ${when(curV.created_at)}` : s.current > s.version ? ` · neu seit Beginn (v${s.version})` : ''}`),
+    notesHead.replaceChildren(el('div.sr-notes__meta', `${t('selbst.notes.meta', { n: s.position, v: s.current })}${s.current > s.version && curV?.created_at ? t('selbst.notes.new_since', { when: when(curV.created_at) }) : s.current > s.version ? t('selbst.notes.new_since_start', { v: s.version }) : ''}`),
       el('div.sr-notes__title', s.title || s.slug));
     drawTabs(d, own);
-    if (!d) { list.replaceChildren(el('p.sr-muted.sr-pad', 'Lade Notizen …')); return; }
+    if (!d) { list.replaceChildren(el('p.sr-muted.sr-pad', t('selbst.notes.loading'))); return; }
     if (st.tab === 'slide') {
       const rows = [...own.map(ownRow), ...others.map(otherRow)];
-      list.replaceChildren(...(rows.length ? rows : [el('p.sr-muted.sr-pad', 'Noch keine Notiz zu dieser Folie. Schreiben unten – oder mit R, C, A, P, T auf der Folie markieren.')]));
+      list.replaceChildren(...(rows.length ? rows : [el('p.sr-muted.sr-pad', t('selbst.notes.empty_slide'))]));
     } else if (st.tab === 'set') {
       const rows = st.setNotes.map((x, i) => ownRow({ ...x, number: `S${i + 1}` }));
-      list.replaceChildren(...(rows.length ? rows : [el('p.sr-muted.sr-pad', 'Notizen ohne Folie, z. B. „Kapitel 2 vor 3“ – unten schreiben.')]));
+      list.replaceChildren(...(rows.length ? rows : [el('p.sr-muted.sr-pad', t('selbst.notes.empty_set'))]));
     } else if (st.tab === 'src') {
       const srcs = arr(d.sources);
       list.replaceChildren(...(srcs.length ? srcs.map((x) => el('div.sr-row.sr-row--plain',
-        el('div.sr-row__main', el('div.sr-row__tx', x.url ? el('a', { href: x.url, target: '_blank', rel: 'noopener' }, x.title || x.url) : (x.title ?? `Quelle ${x.id}`)),
-          el('div.sr-row__meta', [x.authors, x.journal, x.publisher, x.published, x.locator ? `Fundstelle: ${x.locator}` : null].filter(Boolean).join(' · ') || ' ')),
+        el('div.sr-row__main', el('div.sr-row__tx', x.url ? el('a', { href: x.url, target: '_blank', rel: 'noopener' }, x.title || x.url) : (x.title ?? t('selbst.src.fallback', { id: x.id }))),
+          el('div.sr-row__meta', [x.authors, x.journal, x.publisher, x.published, x.locator ? t('selbst.src.locator', { loc: x.locator }) : null].filter(Boolean).join(' · ') || ' ')),
         stageBadge(x.verification)))
-        : [el('p.sr-muted.sr-pad', d.sources_text ? `Quellenzeile: ${d.sources_text} – noch keinem Fundus-Dokument zugeordnet.` : 'Keine Quellen zugeordnet.')]));
+        : [el('p.sr-muted.sr-pad', d.sources_text ? t('selbst.src.line_unlinked', { text: d.sources_text }) : t('selbst.src.none'))]));
     } else {
       const rows = [
         ...arr(d.numbers).map((x) => el('div.sr-row.sr-row--plain', el('div.sr-row__main', el('div.sr-row__tx', el('strong', x.number), x.claim ? ` – ${x.claim}` : ''),
-          el('div.sr-row__meta', `Zahl der Folie · ${x.verdict ?? ''}${x.note ? ` · ${x.note}` : ''}`)))),
+          el('div.sr-row__meta', `${t('selbst.data.number_meta', { verdict: x.verdict ?? '' })}${x.note ? ` · ${x.note}` : ''}`)))),
         ...arr(d.data).map((x) => el('div.sr-row.sr-row--plain', el('div.sr-row__main',
           el('div.sr-row__tx', `${x.label ?? x.name ?? `${x.kind} ${x.id}`}${x.value !== undefined ? ` · ${x.value}${x.unit ? ` ${x.unit}` : ''}` : ''}${x.period ? ` (${x.period})` : ''}`),
           el('div.sr-row__meta', x.source?.title ?? ' ')), stageBadge(x.verification))),
       ];
-      list.replaceChildren(...(rows.length ? rows : [el('p.sr-muted.sr-pad', 'Keine Datenpunkte verknüpft.')]));
+      list.replaceChildren(...(rows.length ? rows : [el('p.sr-muted.sr-pad', t('selbst.data.none'))]));
     }
   }
   function ownRow(d) {
     const s = cur();
     const older = st.tab === 'slide' && d.version && s && d.version !== s.current;
-    const what = d.shape?.tool ? TOOL_WORD[d.shape.tool] ?? d.shape.tool : 'Notiz';
-    const meta = [older ? `${what} zu v${d.version}` : what, 'Falk', when(d.created_at)].filter(Boolean).join(' · ');
-    const r = el('div.sr-row', { role: 'listitem', tabindex: '0', class: `sr-row${d.id === st.sel ? ' is-sel' : ''}`, title: d.status === 'open' ? 'Klicken: diese Notiz bearbeiten' : '' },
+    const what = d.shape?.tool ? TOOL_WORD[d.shape.tool] ?? d.shape.tool : t('selbst.notes.note');
+    const meta = [older ? t('selbst.notes.for_version', { what, v: d.version }) : what, 'Falk', when(d.created_at)].filter(Boolean).join(' · ');   // i18n-ignore: data (owner name)
+    const r = el('div.sr-row', { role: 'listitem', tabindex: '0', class: `sr-row${d.id === st.sel ? ' is-sel' : ''}`, title: d.status === 'open' ? t('selbst.notes.click_edit') : '' },
       el('span.sr-num', { class: `sr-num${older ? ' sr-num--old' : ''}${st.tab === 'set' ? ' sr-num--set' : ''}` }, String(d.number)),
       el('div.sr-row__main', el('div.sr-row__tx', weightSign(d), d.text), el('div.sr-row__meta', meta)),
       statusChip(d));
@@ -372,11 +375,11 @@ export function render(root, ctxIn) {
     return r;
   }
   function otherRow(d) {
-    const who = d.source === 'ai' ? 'Gemini' : (d.author || 'Person');
+    const who = d.source === 'ai' ? 'Gemini' : (d.author || t('selbst.others.person'));
     return el('div.sr-row.sr-row--other', { role: 'listitem' },
       el('span.sr-num', { class: `sr-num sr-num--${d.source === 'ai' ? 'ai' : 'person'}` }, d.source === 'ai' ? 'G' : 'P'),
-      el('div.sr-row__main', el('div.sr-row__tx', d.text), el('div.sr-row__meta', [who, when(d.created_at), isShape(d.shape) ? `auf der Folie ${st.showOthers ? 'eingeblendet' : 'ausgeblendet'} (G)` : null].filter(Boolean).join(' · '))),
-      el('span.badge.badge--outline', 'andere'));
+      el('div.sr-row__main', el('div.sr-row__tx', d.text), el('div.sr-row__meta', [who, when(d.created_at), isShape(d.shape) ? (st.showOthers ? t('selbst.others.shown') : t('selbst.others.hidden')) : null].filter(Boolean).join(' · '))),
+      el('span.badge.badge--outline', t('selbst.others.badge')));
   }
 
   // ------------------------------------------------------------------ Textfeld
@@ -387,15 +390,17 @@ export function render(root, ctxIn) {
     field?.destroy();
     fieldKey = key;
     field = createNoteField({
-      strings: { newNote: st.tab === 'set' ? 'Neue Notiz zum ganzen Satz' : 'Neue Notiz', editNote: st.tab === 'set' ? 'Notiz S{n} bearbeiten' : 'Notiz {n} bearbeiten',
-        chip: { rect: 'Rahmen', ellipse: 'Kreis', arrow: 'Pfeil', pen: 'Skizze', text: 'Text' } },
+      strings: { newNote: st.tab === 'set' ? t('selbst.field.new_set_note') : t('kit.field.new_note'), editNote: st.tab === 'set' ? t('selbst.field.edit_set_note') : t('kit.field.edit_note'),
+        error: t('kit.field.error'), suggestion: t('kit.field.suggestion'), save: t('kit.field.save'), chars: t('kit.field.chars'), count: t('kit.field.count'),
+        draftSaving: t('kit.field.draft_saving'), draftSaved: t('kit.field.draft_saved'), draft: t('kit.field.draft'),
+        chip: { rect: t('kit.chip.rect'), ellipse: t('kit.chip.ellipse'), arrow: t('kit.chip.arrow'), pen: t('selbst.tool.sketch'), text: t('kit.chip.text') } },
       draftKey: key,
       onSave: (v) => saveNote(v),
       onCancel: () => {},
     });
     fieldWrap.replaceChildren(field.root);
     const ta = field.root.querySelector('textarea');
-    ta.placeholder = st.tab === 'set' ? 'Notiz zum ganzen Foliensatz, z. B. „Kapitel 2 vor 3“ …' : 'Was soll sich an der Folie ändern? N fokussiert, ⌘↵ speichert …';
+    ta.placeholder = st.tab === 'set' ? t('selbst.field.placeholder_set') : t('selbst.field.placeholder_slide');
     // einen gespeicherten Entwurf gleich zeigen (das Feld lädt ihn beim Fokus)
     try { if (localStorage.getItem(`fundus-review-draft:${key}`)) { ta.focus({ preventScroll: true }); ta.blur(); } } catch { /* privat */ }
     if (st.pending) field.attach(st.pending);
@@ -422,20 +427,20 @@ export function render(root, ctxIn) {
       let saved;
       if (editing) {
         saved = await api('/api/feedback', { id: editing.id, action: 'edit', text, weight, ...(st.pending ? { shape: st.pending } : {}) });
-        ctx.toast(`Notiz ${st.tab === 'set' ? 'S' : ''}${editing.number} geändert.`);
+        ctx.toast(t('selbst.toast.note_changed', { n: `${st.tab === 'set' ? 'S' : ''}${editing.number}` }));
       } else if (st.tab === 'set') {
         saved = await api('/api/feedback', { scope: 'set', review: Number(rid), text, weight, kind: 'comment' });
         const entry = { type: 'note', id: saved.id };
         st.undo.push(entry);
-        st.toast?.dismiss(); st.toast = undoToast('Notiz zum ganzen Satz gespeichert.', () => undoEntry(entry));
+        st.toast?.dismiss(); st.toast = undoToast(t('selbst.toast.set_note_saved'), () => undoEntry(entry), undefined, { undo: t('kit.toast.undo') });
       } else {
         saved = await api('/api/feedback', { exhibit: s.id, version: s.current, review: Number(rid), text, weight,
           kind: st.pending ? 'shape' : 'comment', ...(st.pending ? { shape: st.pending } : {}) });
         const entry = { type: 'note', id: saved.id };
         st.undo.push(entry);
-        st.toast?.dismiss(); st.toast = undoToast('Notiz gespeichert – Sessions sehen sie sofort.', () => undoEntry(entry));
+        st.toast?.dismiss(); st.toast = undoToast(t('selbst.toast.note_saved'), () => undoEntry(entry), undefined, { undo: t('kit.toast.undo') });
       }
-    } catch (e) { ctx.toast(`Nicht gespeichert: ${e.message}`, 6000); return; }
+    } catch (e) { ctx.toast(t('common.error.not_saved', { msg: e.message }), 6000); return; }
     st.pending = null; st.sel = null;
     await refreshSlide();
     makeField(true);
@@ -443,10 +448,10 @@ export function render(root, ctxIn) {
   }
 
   // ------------------------------------------------------------------ Zeichnen
-  function setTool(t) {
+  function setTool(tool) {
     if (st.mode !== 'review') return;
-    st.tool = t;
-    draw.setTool(t);
+    st.tool = tool;
+    draw.setTool(tool);
     drawBar(); drawVerdict();
   }
   function onShape(shape) {
@@ -470,7 +475,7 @@ export function render(root, ctxIn) {
     if (st.pending) {
       const text = field?.value.trim();
       if (text) await saveNote({ text, weight: 'error', saveAndNext: false });
-      else { st.pending = null; ctx.toast('Markierung ohne Text verworfen.'); }
+      else { st.pending = null; ctx.toast(t('selbst.toast.mark_discarded')); }
     }
     st.sel = null; st.viewVersion = null;
   }
@@ -514,11 +519,11 @@ export function render(root, ctxIn) {
     const nx = st.slides[st.slides.indexOf(s) + 1];
     if (nx) { slideData(nx.id).catch(() => null); const im = new Image(); im.src = nx.current_png || nx.png || ''; }
   }
-  function setTab(t) {
-    if (st.tab === t) return;
-    if (t === 'set' && st.pending) { ctx.toast('Erst die Markierung als Notiz speichern oder mit ⌘Z verwerfen.', 4000); return; }
-    st.tab = t; st.sel = null; st.viewVersion = null;
-    if (t === 'set') { draw.setTool(null); st.tool = null; }
+  function setTab(id) {
+    if (st.tab === id) return;
+    if (id === 'set' && st.pending) { ctx.toast(t('selbst.toast.save_mark_first'), 4000); return; }
+    st.tab = id; st.sel = null; st.viewVersion = null;
+    if (id === 'set') { draw.setTool(null); st.tool = null; }
     makeField();
     drawBar(); drawMarks(); drawNotes(); showImage();
   }
@@ -535,18 +540,18 @@ export function render(root, ctxIn) {
     try {
       if (prev === 'cut') await api(`/api/reviews/${rid}`, { action: 'self_undo', position: s.position });
       out = await api(`/api/reviews/${rid}`, { action: 'self_verdict', position: s.position, verdict: v });
-    } catch (e) { ctx.toast(`Urteil nicht gespeichert: ${e.message}`, 6000); return; }
+    } catch (e) { ctx.toast(t('selbst.toast.verdict_not_saved', { msg: e.message }), 6000); return; }
     st.self = { ...st.self, ...out };
     if (v === 'cut') s.trashed = true;
     const entry = { type: 'verdict', pos: s.position, prev: prev === 'cut' ? null : prev, v };
     st.undo.push(entry);
     st.toast?.dismiss();
-    let text = `Folie ${s.position}: ${VERDICT[v][0]}`;
+    let text = t('selbst.toast.verdict', { n: s.position, verdict: VERDICT[v][0] });
     if (v === 'cut') {
       const decks = [...new Set(arr(st.exData.get(s.id)?.decks).map((k) => k.deck))];
-      text = `Folie ${s.position} in den Papierkorb gelegt${decks.length ? ` – auch aus Deck „${decks.slice(0, 2).join('“, „')}“` : ''} (30 Tage wiederherstellbar)`;
+      text = decks.length ? t('selbst.toast.cut_decks', { n: s.position, decks: decks.slice(0, 2).join(t('selbst.toast.deck_sep')) }) : t('selbst.toast.cut', { n: s.position });
     }
-    st.toast = undoToast(text, () => undoEntry(entry));
+    st.toast = undoToast(text, () => undoEntry(entry), undefined, { undo: t('kit.toast.undo') });
     advanceAfterVerdict(s.position);
   }
   function advanceAfterVerdict(pos) {
@@ -564,21 +569,21 @@ export function render(root, ctxIn) {
         if (entry.prev) st.self = { ...st.self, ...(await api(`/api/reviews/${rid}`, { action: 'self_verdict', position: entry.pos, verdict: entry.prev })) };
         const s = st.slides.find((x) => x.position === entry.pos);
         if (s) s.trashed = false;
-        ctx.toast(entry.v === 'cut' ? `Folie ${entry.pos} wiederhergestellt.` : `Urteil zu Folie ${entry.pos} zurückgenommen.`);
+        ctx.toast(entry.v === 'cut' ? t('selbst.toast.slide_restored', { n: entry.pos }) : t('selbst.toast.verdict_undone', { n: entry.pos }));
         if (st.mode === 'review') goTo(entry.pos); else renderOv();
       } else if (entry.type === 'note') {
         await api('/api/feedback', { id: entry.id, action: 'withdraw' });
-        ctx.toast('Notiz zurückgezogen.');
+        ctx.toast(t('selbst.toast.note_withdrawn'));
         await refreshSlide();
       } else if (entry.type === 'shape') {
         st.pending = null; field?.attach(null); drawMarks();
       }
-    } catch (e) { ctx.toast(`Nicht rückgängig: ${e.message}`, 6000); }
+    } catch (e) { ctx.toast(t('selbst.toast.undo_failed', { msg: e.message }), 6000); }
     drawBar(); drawStrip(); drawVerdict();
   }
   function undoLast() {
     const entry = st.undo[st.undo.length - 1];
-    if (!entry) { ctx.toast('Nichts rückgängig zu machen.'); return; }
+    if (!entry) { ctx.toast(t('selbst.toast.nothing_to_undo')); return; }
     st.toast?.dismiss();
     undoEntry(entry);
   }
@@ -615,14 +620,14 @@ export function render(root, ctxIn) {
     await copyText(sessionOrder(r), ctx.toast);
   }
   function keyHelp() {
-    const rows = [['J / →', 'nächste Folie'], ['K / ←', 'vorige Folie'], ['N', 'neue Notiz (Fokus ins Textfeld)'], ['1 / 2 / 3', 'Passt / Überarbeiten / Streichen, dann nächste Folie'],
-      ['⌘Z / Strg+Z', 'letzte Aktion rückgängig'], ['V R C A P T', 'Zeiger, Rahmen, Kreis, Pfeil, Stift, Text'], ['H (halten)', 'Markierungen ausblenden'],
-      ['G', 'andere Beiträge auf der Folie ein/aus'], ['L', 'Notizen unten ↔ rechts'], ['O', 'Übersicht'], ['⌘↵ / ⌘⇧↵', 'im Textfeld: speichern / speichern und weiter'],
-      ['Esc', 'im Textfeld: Feld verlassen (Entwurf bleibt)']];
-    const dlg = el('dialog.dialog.sr-help', { 'aria-label': 'Tasten im Selbst-Review' },
-      el('div.dialog__body', el('h3', 'Tasten im Selbst-Review'), el('table.sr-help__t', rows.map(([k, v]) => el('tr', el('td', el('kbd', k)), el('td', v)))),
-        el('p.sr-muted', 'Tasten wirken nicht, solange das Textfeld den Fokus hat. Esc verlässt das Selbst-Review nie – zurück geht es über „‹ Foliensatz“.')));
-    const close = el('button.btn', { type: 'button' }, 'Schliessen');
+    const rows = [['J / →', t('selbst.keys.next')], ['K / ←', t('selbst.keys.prev')], ['N', t('selbst.keys.new_note')], ['1 / 2 / 3', t('selbst.keys.verdicts')],
+      [t('selbst.keys.undo_key'), t('selbst.keys.undo')], ['V R C A P T', t('selbst.keys.tools')], [t('selbst.keys.hide_key'), t('selbst.keys.hide')],
+      ['G', t('selbst.keys.others')], ['L', t('selbst.keys.layout')], ['O', t('selbst.bar.overview')], ['⌘↵ / ⌘⇧↵', t('selbst.keys.save')],
+      ['Esc', t('selbst.keys.esc')]];
+    const dlg = el('dialog.dialog.sr-help', { 'aria-label': t('selbst.keys.title') },
+      el('div.dialog__body', el('h3', t('selbst.keys.title')), el('table.sr-help__t', rows.map(([k, v]) => el('tr', el('td', el('kbd', k)), el('td', v)))),
+        el('p.sr-muted', t('selbst.keys.note'))));
+    const close = el('button.btn', { type: 'button' }, t('common.action.close'));
     close.addEventListener('click', () => dlg.close());
     dlg.querySelector('.dialog__body').append(el('div.row.dialog__actions', close));
     dlg.addEventListener('close', () => dlg.remove());
@@ -638,7 +643,7 @@ export function render(root, ctxIn) {
     n: () => { if (st.mode === 'review') field?.focus(); },
     1: () => setVerdict('ok'), 2: () => setVerdict('fix'), 3: () => setVerdict('cut'),
     'meta+z': () => undoLast(),
-    g: () => { st.showOthers = !st.showOthers; drawMarks(); drawNotes(); ctx.toast(st.showOthers ? 'Andere Beiträge auf der Folie eingeblendet (G).' : 'Andere Beiträge ausgeblendet (G).', 1800); },
+    g: () => { st.showOthers = !st.showOthers; drawMarks(); drawNotes(); ctx.toast(st.showOthers ? t('selbst.toast.others_shown') : t('selbst.toast.others_hidden'), 1800); },
     l: () => setLayout(panel?.mode === 'dock' ? 'side' : 'dock'),
     o: () => setMode(st.mode === 'overview' ? 'review' : 'overview'),
     h: () => { if (!st.hide) { st.hide = true; drawMarks(); } },
@@ -670,14 +675,14 @@ export function render(root, ctxIn) {
   });
 
   // ------------------------------------------------------------------ Start
-  bar.append(el('span.sr-muted', 'Lade Selbst-Review …'));
+  bar.append(el('span.sr-muted', t('selbst.load.loading')));
   Promise.all([loadReview(), loadOwn()]).then(() => {
     if (!alive) return;
     if (st.review.mode !== 'self') {
-      main.replaceChildren(el('div.sr-empty', el('p', 'Diese Prüfung ist kein Selbst-Review. ', el('a', { href: `#pruefungen?r=${rid}` }, 'Zur Prüfung ›'))));
+      main.replaceChildren(el('div.sr-empty', el('p', tn('selbst.load.not_self', { link: el('a', { href: `#pruefungen?r=${rid}` }, t('selbst.load.to_review')) }))));
       return;
     }
-    document.title = `Selbst-Review · ${st.review.scope_label ?? st.review.title} · Fundus-Portal`;
+    document.title = t('nav.title.page', { view: t('selbst.load.doc_view', { scope: st.review.scope_label ?? st.review.title }) });
     // the work area follows the visible height: with an on-screen keyboard (iPad) field and „Speichern“ stay above it
     const fitViewport = () => root.style.setProperty('--sr-vvh', `${Math.round(window.visualViewport?.height ?? window.innerHeight)}px`);
     window.visualViewport?.addEventListener('resize', fitViewport);
@@ -685,15 +690,15 @@ export function render(root, ctxIn) {
     fitViewport();
     cleanups.push(() => { window.visualViewport?.removeEventListener('resize', fitViewport); window.removeEventListener('resize', fitViewport); root.style.removeProperty('--sr-vvh'); });
     panel = createPanel({ root: main, stage, verdict, notes, field: fieldWrap,
-      strings: { resize: 'Griff ziehen – Doppelklick: „Notizen gross“' }, layout: { strip: 0, bar: 0 } });
-    if (st.review.status === 'closed') ctx.toast('Dieses Selbst-Review ist abgeschlossen – Notizen gehen weiter.', 4000);
+      strings: { resize: t('selbst.panel.resize'), handleDock: t('kit.panel.handle_dock'), handleSide: t('kit.panel.handle_side') }, layout: { strip: 0, bar: 0 } });
+    if (st.review.status === 'closed') ctx.toast(t('selbst.load.closed'), 4000);
     if (st.mode === 'overview') setMode('overview'); else showSlide();
     syncUrl();
-    ctx.setStatus?.('ok', 'verbunden');
+    ctx.setStatus?.('ok', t('common.conn.connected'));
   }).catch((e) => {
     if (!alive) return;
-    bar.replaceChildren(el('a.btn.btn--ghost.btn--small', { href: '#folien' }, '‹ Folien'));
-    main.replaceChildren(el('div.alert.alert--error', el('strong', 'Selbst-Review nicht ladbar. '), e.message));
+    bar.replaceChildren(el('a.btn.btn--ghost.btn--small', { href: '#folien' }, t('selbst.nav.back_slides')));
+    main.replaceChildren(el('div.alert.alert--error', el('strong', t('selbst.load.not_loadable')), e.message));
   });
 
   return done;

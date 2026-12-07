@@ -3,6 +3,7 @@
  * 0.3.6: { head: 'Selbst-Review' } setzt eine Gruppenüberschrift; opts = { sub, primary, small, kbd } gibt einem Eintrag
  * eine zweite Zeile (sub), hebt ihn als Hauptpunkt hervor (primary), setzt ihn klein (small) oder zeigt eine Tastenkappe (kbd).
  */
+// i18n: done – no UI text (labels come from callers)
 import { el } from './dom.js';
 
 /** Kleines Kontextmenü an einem Element; schliesst bei Klick daneben oder Esc. */

@@ -21,6 +21,7 @@
  * Die Skizze sammelt Striche, bis „✓ Fertig“ gedrückt wird, das Textfeld fokussiert oder die Folie
  * gewechselt wird (finalize() bzw. setTool()). Undo ist die ↶-Leiste (letzter Strich).
  */
+// i18n: done (German defaults stay for Fundus Review; the portal passes kit.* strings)
 import { W, H, makeShape, bigEnough, clampShape, newSvg, shapeNode, svg } from './shapes.js';
 
 export const TOOL_LIST = ['rect', 'ellipse', 'arrow', 'pen', 'text'];
@@ -113,10 +114,10 @@ export function createDraw({ frame, img, strings = {}, onShape = () => {}, onCan
 
   function ensureBar() {
     if (bar) return;
-    bar = el('div.rk-sk-bar', { role: 'group', 'aria-label': strings.bar ?? 'Skizze' });
-    const done = el('button.rk-sk-btn.rk-sk-btn--done', { type: 'button', title: strings.doneTitle ?? (strings.done ?? 'Fertig') }, `✓ ${strings.done ?? 'Fertig'}`);
-    const discard = el('button.rk-sk-btn.rk-sk-btn--discard', { type: 'button', title: strings.discard ?? 'Verwerfen' }, strings.discard ?? 'Verwerfen');
-    const undo = el('button.rk-sk-btn.rk-sk-btn--undo', { type: 'button', title: strings.undo ?? 'Letzten Strich zurück' }, '↶');
+    bar = el('div.rk-sk-bar', { role: 'group', 'aria-label': strings.bar ?? 'Skizze' });   // i18n-ignore: kit default (callers pass strings, kit.*)
+    const done = el('button.rk-sk-btn.rk-sk-btn--done', { type: 'button', title: strings.doneTitle ?? (strings.done ?? 'Fertig') }, `✓ ${strings.done ?? 'Fertig'}`);   // i18n-ignore: kit default (callers pass strings, kit.*)
+    const discard = el('button.rk-sk-btn.rk-sk-btn--discard', { type: 'button', title: strings.discard ?? 'Verwerfen' }, strings.discard ?? 'Verwerfen');   // i18n-ignore: kit default (callers pass strings, kit.*)
+    const undo = el('button.rk-sk-btn.rk-sk-btn--undo', { type: 'button', title: strings.undo ?? 'Letzten Strich zurück' }, '↶');   // i18n-ignore: kit default (callers pass strings, kit.*)
     done.addEventListener('click', () => finalize());
     discard.addEventListener('click', () => { onCancel(); clearSketch(); });
     undo.addEventListener('click', undoStroke);

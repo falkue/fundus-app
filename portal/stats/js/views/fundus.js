@@ -13,13 +13,15 @@
  * gekürzt bzw. ausgedünnt. Farben nur über Tokens/CSS-Klassen (Dark Mode ohne Neuzeichnen).
  * Fehlt fundus (Kollektor gescheitert), erscheint ein Fehlerzustand mit dem Kollektor-Text.
  */
+// i18n: done
 import { el, pageHead, chartFrame, card, legend, mark, emptyNote, dataTable, dl, confirmDialog } from '../lib/dom.js';
 import * as fmt from '../lib/fmt.js';
 import * as tip from '../lib/tooltip.js';
 import { responsive, svgPx } from '../lib/chart.js';
 import { fitOne, wrapText, measure } from '../lib/svgtext.js';
 import { sparkline } from '../charts/sparkline.js';
-import { opsList, opsState } from './appdrawer.js';
+import { opsList, opsState } from './fundus-ops.js';
+import { t, has } from '../../../js/lib/i18n.js';
 
 const d3 = globalThis.d3;
 const FUNDUS_PORTAL = 'http://127.0.0.1:8010/portal/';   // eigenständiges Fundus-Portal (Fundus-Server, nur im Tailnet)
@@ -28,25 +30,25 @@ const arr = (v) => (Array.isArray(v) ? v : []);
 const sum = (xs) => xs.reduce((s, v) => s + (isNum(v) ? v : 0), 0);
 const share = (n, base) => (isNum(n) && isNum(base) && base > 0 ? n / base : null);
 
-const KIND = { observation: 'Beobachtungen', forecast: 'Prognosen', study: 'Studien', quote: 'Zitate', practice: 'Praktiken', fact: 'Fakten' };
+const KIND = { observation: t('stats.kind.observations'), forecast: t('stats.kind.forecasts'), study: t('stats.kind.studies'), quote: t('stats.kind.quotes'), practice: t('stats.kind.practices'), fact: t('stats.kind.facts') };
 const KIND_ORDER = ['observation', 'fact', 'quote', 'study', 'practice', 'forecast'];
 const STATUS = [
-  { key: 'verified', label: 'verifiziert', cls: 'fx-seg--ok', swatch: 'var(--state-ok)', state: 'ok' },
-  { key: 'unverified', label: 'unverifiziert', cls: 'fx-seg--unknown', hatch: true, state: 'unknown' },
-  { key: 'disputed', label: 'umstritten', cls: 'fx-seg--warn', swatch: 'var(--state-warn)', state: 'warn' },
-  { key: 'retracted', label: 'zurückgezogen', cls: 'fx-seg--off', swatch: 'var(--state-off)', state: 'off' },
+  { key: 'verified', label: t('common.stage.verified'), cls: 'fx-seg--ok', swatch: 'var(--state-ok)', state: 'ok' },
+  { key: 'unverified', label: t('stats.status.unverified'), cls: 'fx-seg--unknown', hatch: true, state: 'unknown' },
+  { key: 'disputed', label: t('stats.status.disputed'), cls: 'fx-seg--warn', swatch: 'var(--state-warn)', state: 'warn' },
+  { key: 'retracted', label: t('stats.status.retracted'), cls: 'fx-seg--off', swatch: 'var(--state-off)', state: 'off' },
 ];
 // Reihenfolge im Stapel geprüft (dataviz-Validator): Orange nie neben Koralle oder Grün, Grau trennt Grün und Koralle.
 const OUTCOME = [
-  { key: 'due', label: 'fällig', cls: 'fx-seg--warn', swatch: 'var(--state-warn)' },
-  { key: 'open', label: 'offen', cls: 'fx-seg--series', swatch: 'var(--chart-series)' },
-  { key: 'hit', label: 'getroffen', cls: 'fx-seg--ok', swatch: 'var(--state-ok)' },
-  { key: 'partly', label: 'teilweise', cls: 'fx-seg--ok-hatch', swatch: 'var(--state-ok)', hatch: true },
-  { key: 'unresolvable', label: 'nicht entscheidbar', cls: 'fx-seg--off', swatch: 'var(--state-off)' },
-  { key: 'miss', label: 'verfehlt', cls: 'fx-seg--crit', swatch: 'var(--state-crit)' },
+  { key: 'due', label: t('stats.outcome.due'), cls: 'fx-seg--warn', swatch: 'var(--state-warn)' },
+  { key: 'open', label: t('stats.outcome.open'), cls: 'fx-seg--series', swatch: 'var(--chart-series)' },
+  { key: 'hit', label: t('stats.outcome.hit'), cls: 'fx-seg--ok', swatch: 'var(--state-ok)' },
+  { key: 'partly', label: t('stats.outcome.partly'), cls: 'fx-seg--ok-hatch', swatch: 'var(--state-ok)', hatch: true },
+  { key: 'unresolvable', label: t('stats.outcome.unresolvable'), cls: 'fx-seg--off', swatch: 'var(--state-off)' },
+  { key: 'miss', label: t('stats.outcome.miss'), cls: 'fx-seg--crit', swatch: 'var(--state-crit)' },
 ];
-const PUB_TYPE = { academic: 'Wissenschaft', media: 'Medien', vendor: 'Anbieter', company: 'Unternehmen', official: 'Amtliche Stellen', association: 'Verbände', consultancy: 'Beratungen', analyst: 'Analysten', ngo: 'NGO', other: 'Sonstige', unbekannt: 'unbekannt' };
-const DOC_KIND = { article: 'Artikel', paper: 'Fachaufsatz', report: 'Bericht', website: 'Website', survey_report: 'Umfragebericht', press_release: 'Medienmitteilung', other: 'Sonstige', unbekannt: 'unbekannt', dataset: 'Datensatz', book: 'Buch', video: 'Video', podcast: 'Podcast', interview: 'Interview' };
+const PUB_TYPE = { academic: t('stats.pubtype.academic'), media: t('stats.pubtype.media'), vendor: t('stats.pubtype.vendor'), company: t('stats.pubtype.company'), official: t('stats.pubtype.official'), association: t('stats.pubtype.association'), consultancy: t('stats.pubtype.consultancy'), analyst: t('stats.pubtype.analyst'), ngo: t('stats.pubtype.ngo'), other: t('stats.pubtype.other'), unbekannt: t('stats.pubtype.unknown') };
+const DOC_KIND = { article: t('stats.dockind.article'), paper: t('stats.dockind.paper'), report: t('stats.dockind.report'), website: t('stats.dockind.website'), survey_report: t('stats.dockind.survey_report'), press_release: t('stats.dockind.press_release'), other: t('stats.pubtype.other'), unbekannt: t('stats.pubtype.unknown'), dataset: t('stats.dockind.dataset'), book: t('stats.dockind.book'), video: t('stats.dockind.video'), podcast: t('stats.dockind.podcast'), interview: t('stats.dockind.interview') };
 
 export function render(root, data, ctx) {
   const f = data.fundus && typeof data.fundus === 'object' ? data.fundus : null;
@@ -67,14 +69,14 @@ export function render(root, data, ctx) {
 
   // ---------- 1 Kopf + Kennzahlen
   root.append(pageHead({
-    title: items ? `Fundus hält ${fmt.int(items)} Belege aus ${fmt.int(projects.length)} Projekten` : 'Fundus ist noch leer',
-    accent: items ? 'Belege' : 'leer',
+    title: items ? t('stats.head.title', { items: fmt.int(items), count: items, projects: fmt.int(projects.length) }) : t('stats.head.title_empty'),
+    accent: items ? t('stats.head.accent') : t('stats.head.accent_empty'),
     lede: [
-      `${fmt.int(items)} Einträge in sechs Arten`,
-      isNum(src.documents) ? `${fmt.int(src.documents)} Quellendokumente von ${fmt.int(totals.publisher)} Verlagen und Herausgebern` : null,
-      isNum(q.verifiedShare) ? `${fmt.pct(q.verifiedShare * 100, 1)} verifiziert` : null,
-      isNum(fc.byOutcome?.due) ? `${fmt.int(fc.byOutcome.due)} Prognosen fällig` : null,
-    ].filter(Boolean).join(' · ') + `. Stand ${fmt.dateTime(f.generatedAt)} (${fmt.ago(f.generatedAt)})${isNum(f.db?.bytes) ? `, Datenbank ${fmt.bytes(f.db.bytes)}` : ''}.`,
+      t('stats.head.lede_items', { n: fmt.int(items), count: items }),
+      isNum(src.documents) ? t('stats.head.lede_documents', { docs: fmt.int(src.documents), publishers: fmt.int(totals.publisher) }) : null,
+      isNum(q.verifiedShare) ? t('stats.head.lede_verified', { pct: fmt.pct(q.verifiedShare * 100, 1) }) : null,
+      isNum(fc.byOutcome?.due) ? t('stats.head.lede_due', { n: fmt.int(fc.byOutcome.due), count: fc.byOutcome.due }) : null,
+    ].filter(Boolean).join(' · ') + t('stats.head.lede_tail', { date: fmt.dateTime(f.generatedAt), ago: fmt.ago(f.generatedAt), db: isNum(f.db?.bytes) ? t('stats.head.lede_db', { size: fmt.bytes(f.db.bytes) }) : '' }),
   }));
   const ins = ctx.insight('fundus', { quiet: true }); if (ins) root.append(ins);
 
@@ -82,143 +84,143 @@ export function render(root, data, ctx) {
   const today = String(f.generatedAt ?? '').slice(0, 10);
   const callsToday = isNum(app?.metrics?.toolCallsToday) ? app.metrics.toolCallsToday : (callsByDay.find((d) => d.date === today)?.calls ?? (callsByDay.length ? 0 : null));
   const grid = el('div.grid.grid--kpi.fx-kpis');
-  grid.append(kpi({ label: 'Einträge gesamt', value: fmt.int(items), foot: `aus ${fmt.int(projects.length)} Projekten · ${fmt.int(totals.series)} Zeitreihen`, state: items ? 'ok' : 'unknown' }));
-  grid.append(kpi({ label: 'Reihen mit ≥ 2 Perioden', value: fmt.int(ser.multiPeriod), foot: `von ${fmt.int(ser.total)} Reihen · ${fmt.int(ser.dueForCheck)} zur Aktualisierung fällig`, state: isNum(ser.dueForCheck) && ser.dueForCheck > 0 ? 'warn' : isNum(ser.multiPeriod) ? 'ok' : 'unknown' }));
-  grid.append(kpi({ label: 'Anteil verifiziert', value: isNum(q.verifiedShare) ? fmt.num1(q.verifiedShare * 100) : '–', unit: '%', meter: isNum(q.verifiedShare) ? q.verifiedShare : null, foot: `${fmt.int(verified)} von ${fmt.int(items)} · ${fmt.int(q.disputed)} umstritten`, state: isNum(q.verifiedShare) ? 'ok' : 'unknown' }));
+  grid.append(kpi({ label: t('stats.kpi.items'), value: fmt.int(items), foot: t('stats.kpi.items_foot', { projects: fmt.int(projects.length), series: fmt.int(totals.series) }), state: items ? 'ok' : 'unknown' }));
+  grid.append(kpi({ label: t('stats.kpi.multi_period'), value: fmt.int(ser.multiPeriod), foot: t('stats.kpi.multi_period_foot', { total: fmt.int(ser.total), due: fmt.int(ser.dueForCheck) }), state: isNum(ser.dueForCheck) && ser.dueForCheck > 0 ? 'warn' : isNum(ser.multiPeriod) ? 'ok' : 'unknown' }));
+  grid.append(kpi({ label: t('stats.kpi.verified_share'), value: isNum(q.verifiedShare) ? fmt.num1(q.verifiedShare * 100) : '–', unit: '%', meter: isNum(q.verifiedShare) ? q.verifiedShare : null, foot: t('stats.kpi.verified_foot', { verified: fmt.int(verified), items: fmt.int(items), disputed: fmt.int(q.disputed) }), state: isNum(q.verifiedShare) ? 'ok' : 'unknown' }));
   const dsm = f.datasets && !f.datasets.error ? f.datasets : null;
   if (dsm) {
-    grid.append(kpi({ label: 'Datensätze', value: fmt.int(dsm.datasets), spark: arr(dsm.callsByDay).map((d) => d.add + d.search + d.use),
-      foot: dsm.datasets ? `${fmt.int(dsm.tables)} Tabellen · ${fmt.int(dsm.rows)} Zeilen · ${fmt.bytes(dsm.bytes_stored)}${arr(dsm.updateDue).length ? ` · ${fmt.int(dsm.updateDue.length)} Update fällig` : ''}` : 'noch keine abgelegt',
+    grid.append(kpi({ label: t('stats.kpi.datasets'), value: fmt.int(dsm.datasets), spark: arr(dsm.callsByDay).map((d) => d.add + d.search + d.use),
+      foot: dsm.datasets ? t('stats.kpi.datasets_foot', { tables: fmt.int(dsm.tables), rows: fmt.int(dsm.rows), size: fmt.bytes(dsm.bytes_stored), due: arr(dsm.updateDue).length ? t('stats.kpi.datasets_due', { n: fmt.int(dsm.updateDue.length), count: dsm.updateDue.length }) : '' }) : t('stats.kpi.datasets_none'),
       state: dsm.failed || arr(dsm.updateDue).length ? 'warn' : dsm.datasets ? 'ok' : 'unknown' }));
   }
   const cl = f.cleanup && !f.cleanup.error ? f.cleanup : null;
   if (cl) {
     const sc = isNum(cl.score) ? cl.score : null;
-    grid.append(kpi({ label: 'Datenqualität', value: sc === null ? '–' : fmt.num1(sc * 100), unit: '%', meter: sc,
-      foot: sc === null ? 'noch nicht geprüft' : `${fmt.int(cl.affected)} von ${fmt.int(cl.total)} Datensätzen mit offenem Befund · ${fmt.int(cl.open_decisions)} zur Entscheidung`,
+    grid.append(kpi({ label: t('stats.kpi.quality'), value: sc === null ? '–' : fmt.num1(sc * 100), unit: '%', meter: sc,
+      foot: sc === null ? t('stats.kpi.quality_unchecked') : t('stats.kpi.quality_foot', { affected: fmt.int(cl.affected), total: fmt.int(cl.total), open: fmt.int(cl.open_decisions) }),
       state: sc === null ? 'unknown' : sc >= 0.98 ? 'ok' : sc >= 0.9 ? 'warn' : 'crit' }));
   }
-  grid.append(kpi({ label: 'Fällige Prognosen', value: fmt.int(fc.byOutcome?.due), foot: `von ${fmt.int(fc.total)} · ${fmt.int(fc.pastTargetUnresolved)} mit Zieljahr vor ${now.getFullYear()} noch offen`, state: isNum(fc.byOutcome?.due) ? (fc.byOutcome.due > 0 ? 'warn' : 'ok') : 'unknown' }));
-  grid.append(kpi({ label: 'Quellendokumente', value: fmt.int(src.documents), foot: `${fmt.int(totals.publisher)} Verlage · Top 10 liefern ${isNum(src.top10Share) ? fmt.pct(src.top10Share * 100) : '–'} der Einträge`, state: isNum(src.documents) ? 'ok' : 'unknown' }));
-  grid.append(kpi({ label: 'Sitzungs-Zugriffe heute', value: isNum(callsToday) ? fmt.int(callsToday) : '–', spark: callsByDay.map((d) => d.calls), foot: `${fmt.int(act.sessionWrites7d)} Schreibvorgänge in 7 Tagen${callsByDay.length ? '' : ' · Aufrufe noch nicht protokolliert'}`, state: callsByDay.length ? 'ok' : 'unknown' }));
+  grid.append(kpi({ label: t('stats.kpi.due_forecasts'), value: fmt.int(fc.byOutcome?.due), foot: t('stats.kpi.due_forecasts_foot', { total: fmt.int(fc.total), past: fmt.int(fc.pastTargetUnresolved), year: now.getFullYear() }), state: isNum(fc.byOutcome?.due) ? (fc.byOutcome.due > 0 ? 'warn' : 'ok') : 'unknown' }));
+  grid.append(kpi({ label: t('stats.kpi.documents'), value: fmt.int(src.documents), foot: t('stats.kpi.documents_foot', { count: totals.publisher, publishers: fmt.int(totals.publisher), pct: isNum(src.top10Share) ? fmt.pct(src.top10Share * 100) : '–' }), state: isNum(src.documents) ? 'ok' : 'unknown' }));
+  grid.append(kpi({ label: t('stats.kpi.calls_today'), value: isNum(callsToday) ? fmt.int(callsToday) : '–', spark: callsByDay.map((d) => d.calls), foot: t('stats.kpi.calls_foot', { n: fmt.int(act.sessionWrites7d), count: act.sessionWrites7d, extra: callsByDay.length ? '' : t('stats.kpi.calls_not_logged') }), state: callsByDay.length ? 'ok' : 'unknown' }));
   const ex = f.exhibits && typeof f.exhibits === 'object' ? f.exhibits : null;
   const exUse = ex?.usage ?? {};
   const exHits30 = sum(arr(exUse.searchHitsByDay).map((d) => d.searches));
-  grid.append(kpi({ label: 'Folien und Grafiken', value: ex ? fmt.int(ex.logical) : '–', spark: ex ? arr(ex.versionsByDay).map((d) => d.n) : null,
-    foot: ex ? `${fmt.int(ex.versions)} Versionen aus ${fmt.int(arr(ex.byProject).length)} Projekten · ${fmt.int(ex.versions7d)} neu in 7 T.` : 'noch nicht geliefert (ältere Fundus-Version)', state: ex ? (ex.logical ? 'ok' : 'unknown') : 'unknown' }));
-  grid.append(kpi({ label: 'Folien geöffnet (30 T.)', value: ex ? fmt.int(exUse.views30d) : '–', spark: ex ? arr(exUse.exhibitCallsByDay).map((d) => d.calls) : null,
-    foot: ex ? `${fmt.int(exHits30)} Suchen mit Folien-Treffer · ${fmt.int(exUse.kindFilterSearches30d)} gezielt nach Folien` : 'keine Nutzungsdaten', state: ex ? 'ok' : 'unknown' }));
+  grid.append(kpi({ label: t('stats.kpi.exhibits'), value: ex ? fmt.int(ex.logical) : '–', spark: ex ? arr(ex.versionsByDay).map((d) => d.n) : null,
+    foot: ex ? t('stats.kpi.exhibits_foot', { versions: fmt.int(ex.versions), projects: fmt.int(arr(ex.byProject).length), week: fmt.int(ex.versions7d) }) : t('stats.kpi.exhibits_missing'), state: ex ? (ex.logical ? 'ok' : 'unknown') : 'unknown' }));
+  grid.append(kpi({ label: t('stats.kpi.views'), value: ex ? fmt.int(exUse.views30d) : '–', spark: ex ? arr(exUse.exhibitCallsByDay).map((d) => d.calls) : null,
+    foot: ex ? t('stats.kpi.views_foot', { hits: fmt.int(exHits30), targeted: fmt.int(exUse.kindFilterSearches30d) }) : t('stats.kpi.views_none'), state: ex ? 'ok' : 'unknown' }));
   root.append(grid);
 
   // ---------- 2 Zusammensetzung · 3 Projekte
-  root.append(sectionLabel('Bestand'));
+  root.append(sectionLabel(t('stats.section.stock')));
   const two = el('div.grid.grid--2');
   const kindRows = KIND_ORDER.map((k) => arr(f.byKindStatus).find((r) => r.kind === k) ?? null).filter(Boolean)
     .map((r) => ({ label: KIND[r.kind] ?? r.kind, values: Object.fromEntries(STATUS.map((s) => [s.key, r[s.key] ?? 0])) }));
-  const f2 = chartFrame({ title: 'Zusammensetzung nach Art und Status', accent: 'Art', sub: 'Einträge je Art, gestapelt nach Prüfstatus. Verifiziert heisst: Wert und Quelle wurden gegen das Dokument geprüft.', legend: statusLegend() });
-  if (kindRows.length) hbars(f2.plot, kindRows, { segments: STATUS, format: fmt.int, sort: true, valueText: (r) => fmt.int(sum(Object.values(r.values))), sub: (r) => `${fmt.pct(share(r.values.verified, sum(Object.values(r.values))) * 100)} verifiziert` });
-  else f2.plot.append(emptyNote('Keine Angaben je Art.'));
+  const f2 = chartFrame({ title: t('stats.stock.title'), accent: t('stats.stock.accent'), sub: t('stats.stock.sub'), legend: statusLegend() });
+  if (kindRows.length) hbars(f2.plot, kindRows, { segments: STATUS, format: fmt.int, sort: true, valueText: (r) => fmt.int(sum(Object.values(r.values))), sub: (r) => t('stats.stock.verified_pct', { pct: fmt.pct(share(r.values.verified, sum(Object.values(r.values))) * 100) }) });
+  else f2.plot.append(emptyNote(t('stats.stock.empty')));
   const vis = f.visibility ?? {};
   if (isNum(vis.public) || isNum(vis.internal)) f2.plot.append(visibilityBar(vis));
-  f2.table([{ key: 'label', label: 'Art' }, ...STATUS.map((s) => ({ key: s.key, label: s.label, num: true, render: (r) => fmt.int(r.values[s.key]) })), { key: 't', label: 'Gesamt', num: true, render: (r) => fmt.int(sum(Object.values(r.values))) }], kindRows);
+  f2.table([{ key: 'label', label: t('stats.col.kind') }, ...STATUS.map((s) => ({ key: s.key, label: s.label, num: true, render: (r) => fmt.int(r.values[s.key]) })), { key: 't', label: t('stats.col.total'), num: true, render: (r) => fmt.int(sum(Object.values(r.values))) }], kindRows);
   two.append(card({}, f2.el));
 
   const projRows = projects.map((p) => {
     const ver = isNum(p.verifiedShare) ? Math.round(p.verifiedShare * p.items) : null;
     return { label: p.project, values: { verified: ver ?? 0, unverified: ver === null ? p.items : p.items - ver }, items: p.items, vs: p.verifiedShare, byKind: p.byKind ?? {} };
   });
-  const f3 = chartFrame({ title: 'Einträge je Projekt', accent: 'Projekt', sub: 'Herkunftsprojekt der Einträge (Zusammenführungen nicht doppelt gezählt). Grün = verifizierter Anteil, schraffiert = noch nicht verifiziert.',
-    legend: legend([{ swatch: 'var(--state-ok)', label: 'verifiziert' }, { hatch: true, label: 'nicht verifiziert' }]) });
-  if (projRows.length) hbars(f3.plot, projRows, { segments: [STATUS[0], { ...STATUS[1], label: 'nicht verifiziert' }], format: fmt.int, valueText: (r) => fmt.int(r.items), sub: (r) => (isNum(r.vs) ? `${fmt.pct(r.vs * 100)} verifiziert` : 'Anteil unbekannt'), tipExtra: (r) => [['Anteil verifiziert', isNum(r.vs) ? fmt.pct(r.vs * 100, 1) : null], ...KIND_ORDER.filter((k) => r.byKind[k]).map((k) => [KIND[k], fmt.int(r.byKind[k])])] });
-  else f3.plot.append(emptyNote('Keine Projekte geliefert.'));
-  f3.table([{ key: 'label', label: 'Projekt' }, { key: 'items', label: 'Einträge', num: true, fmt: fmt.int }, { key: 'vs', label: 'verifiziert', num: true, render: (r) => (isNum(r.vs) ? fmt.pct(r.vs * 100, 1) : '–') }], projRows);
+  const f3 = chartFrame({ title: t('stats.projects.title'), accent: t('stats.projects.accent'), sub: t('stats.projects.sub'),
+    legend: legend([{ swatch: 'var(--state-ok)', label: t('common.stage.verified') }, { hatch: true, label: t('stats.status.not_verified') }]) });
+  if (projRows.length) hbars(f3.plot, projRows, { segments: [STATUS[0], { ...STATUS[1], label: t('stats.status.not_verified') }], format: fmt.int, valueText: (r) => fmt.int(r.items), sub: (r) => (isNum(r.vs) ? t('stats.stock.verified_pct', { pct: fmt.pct(r.vs * 100) }) : t('stats.projects.share_unknown')), tipExtra: (r) => [[t('stats.kpi.verified_share'), isNum(r.vs) ? fmt.pct(r.vs * 100, 1) : null], ...KIND_ORDER.filter((k) => r.byKind[k]).map((k) => [KIND[k], fmt.int(r.byKind[k])])] });
+  else f3.plot.append(emptyNote(t('stats.projects.empty')));
+  f3.table([{ key: 'label', label: t('stats.col.project') }, { key: 'items', label: t('stats.col.items'), num: true, fmt: fmt.int }, { key: 'vs', label: t('common.stage.verified'), num: true, render: (r) => (isNum(r.vs) ? fmt.pct(r.vs * 100, 1) : '–') }], projRows);
   two.append(card({}, f3.el));
   root.append(two);
 
   // Projekt × Art (statt 6-farbiger Stapel: Werte lesbar, auch für kleine Projekte)
   if (projRows.length) {
     const kinds = KIND_ORDER.filter((k) => projRows.some((r) => r.byKind[k]));
-    const fpk = chartFrame({ title: 'Projekt × Art', accent: 'Art', sub: 'Welche Projekte welche Arten von Belegen liefern. Je dunkler, desto mehr Einträge (Wurzel-Skala, damit kleine Projekte sichtbar bleiben); leere Zellen = keine.', legend: heatLegend() });
-    heatTable(fpk.plot, { rows: projRows.map((r) => ({ label: r.label })), cols: kinds.map((k) => ({ label: KIND[k] })), values: projRows.map((r) => kinds.map((k) => r.byKind[k] ?? 0)), corner: 'Projekt', vertical: false, minWidth: 520 });
-    fpk.table([{ key: 'label', label: 'Projekt' }, ...kinds.map((k) => ({ key: k, label: KIND[k], num: true, render: (r) => fmt.int(r.byKind[k] ?? 0) }))], projRows);
+    const fpk = chartFrame({ title: t('stats.project_kind.title'), accent: t('stats.project_kind.accent'), sub: t('stats.project_kind.sub'), legend: heatLegend() });
+    heatTable(fpk.plot, { rows: projRows.map((r) => ({ label: r.label })), cols: kinds.map((k) => ({ label: KIND[k] })), values: projRows.map((r) => kinds.map((k) => r.byKind[k] ?? 0)), corner: t('stats.col.project'), vertical: false, minWidth: 520 });
+    fpk.table([{ key: 'label', label: t('stats.col.project') }, ...kinds.map((k) => ({ key: k, label: KIND[k], num: true, render: (r) => fmt.int(r.byKind[k] ?? 0) }))], projRows);
     root.append(card({}, fpk.el));
   }
 
   // ---------- 3b Folien und Grafiken (Exhibits)
-  root.append(sectionLabel('Folien und Grafiken'));
-  root.append(el('div.row.fx-portal', el('a.btn.btn--primary', { href: FUNDUS_PORTAL, target: '_blank', rel: 'noopener' }, 'Folien im Fundus-Portal ansehen'),
-    el('span.small.muted', 'Eigenständiges Portal auf dem Spark: Vorschauen je Projekt und Foliensatz, Grossansicht, Sichtbarkeit für andere Projekte.')));
+  root.append(sectionLabel(t('stats.kpi.exhibits')));
+  root.append(el('div.row.fx-portal', el('a.btn.btn--primary', { href: FUNDUS_PORTAL, target: '_blank', rel: 'noopener' }, t('stats.exhibits.portal_link')),
+    el('span.small.muted', t('stats.exhibits.portal_note'))));
   if (ex) renderExhibits(root, ex, now);
-  else root.append(card({}, emptyNote('Fundus liefert noch keine Folien-Kennzahlen (Block „exhibits“ fehlt) – vermutlich läuft auf dem Spark eine ältere Fundus-Version.')));
+  else root.append(card({}, emptyNote(t('stats.exhibits.missing'))));
 
   if (dsm) renderDatasets(root, dsm);
 
   // ---------- 4 Branchen × Themen · Regionen · Branchen
-  root.append(sectionLabel('Themen und Regionen'));
+  root.append(sectionLabel(t('stats.section.topics')));
   const mx = f.matrix ?? {};
-  const fm = chartFrame({ title: 'Branchen × Themen', accent: 'Themen', sub: `Die zehn häufigsten Branchen gegen die zwölf häufigsten Themen: Anzahl Einträge mit beiden Schlagworten. Ein Eintrag kann mehrere Themen tragen. Wortschatz: ${fmt.int(f.vocab?.industry)} Branchen, ${fmt.int(f.vocab?.topic)} Themen, ${fmt.int(f.vocab?.region)} Regionen.`, legend: heatLegend() });
+  const fm = chartFrame({ title: t('stats.topics.matrix_title'), accent: t('stats.topics.matrix_accent'), sub: t('stats.topics.matrix_sub', { industries: fmt.int(f.vocab?.industry), topics: fmt.int(f.vocab?.topic), regions: fmt.int(f.vocab?.region) }), legend: heatLegend() });
   if (arr(mx.rows).length && arr(mx.cols).length) {
-    heatTable(fm.plot, { rows: mx.rows, cols: mx.cols, values: arr(mx.values), corner: 'Branche', vertical: true, minWidth: 640 });
-    fm.table([{ key: 'label', label: 'Branche' }, ...mx.cols.map((c, j) => ({ key: `c${j}`, label: c.label ?? c.value, num: true, render: (r) => fmt.int(r.vals[j]) }))], mx.rows.map((r, i) => ({ label: r.label ?? r.value, vals: arr(mx.values[i]) })));
-  } else fm.plot.append(emptyNote('Keine Schlagwort-Matrix geliefert.'));
+    heatTable(fm.plot, { rows: mx.rows, cols: mx.cols, values: arr(mx.values), corner: t('stats.col.industry'), vertical: true, minWidth: 640 });
+    fm.table([{ key: 'label', label: t('stats.col.industry') }, ...mx.cols.map((c, j) => ({ key: `c${j}`, label: c.label ?? c.value, num: true, render: (r) => fmt.int(r.vals[j]) }))], mx.rows.map((r, i) => ({ label: r.label ?? r.value, vals: arr(mx.values[i]) })));
+  } else fm.plot.append(emptyNote(t('stats.topics.matrix_empty')));
   root.append(card({}, fm.el));
 
   const four = el('div.grid.grid--2');
-  four.append(card({}, simpleBars('Regionen', 'Regionen', 'Einträge je Regionen-Schlagwort (die 12 häufigsten). Länder und ihre Grossregion zählen getrennt.', arr(f.byRegion).slice(0, 12).map((r) => ({ label: r.label ?? r.value, n: r.items, sub: r.parent ? `gehört zu ${labelOf(f.byRegion, r.parent)}` : null })), 'Region').el));
-  four.append(card({}, simpleBars('Branchen', 'Branchen', 'Einträge je Branchen-Schlagwort, alle Branchen. Unterbranchen (z. B. Autohandel unter Automobil) zählen getrennt.', arr(f.byIndustry).map((r) => ({ label: r.label ?? r.value, n: r.items, sub: r.parent ? `unter ${labelOf(f.byIndustry, r.parent)}` : null })), 'Branche').el));
+  four.append(card({}, simpleBars(t('stats.topics.regions'), t('stats.topics.regions'), t('stats.topics.regions_sub'), arr(f.byRegion).slice(0, 12).map((r) => ({ label: r.label ?? r.value, n: r.items, sub: r.parent ? t('stats.topics.region_parent', { parent: labelOf(f.byRegion, r.parent) }) : null })), t('stats.col.region')).el));
+  four.append(card({}, simpleBars(t('stats.topics.industries'), t('stats.topics.industries'), t('stats.topics.industries_sub'), arr(f.byIndustry).map((r) => ({ label: r.label ?? r.value, n: r.items, sub: r.parent ? t('stats.topics.industry_parent', { parent: labelOf(f.byIndustry, r.parent) }) : null })), t('stats.col.industry')).el));
   root.append(four);
 
   // ---------- 5 Zeitreihen
-  root.append(sectionLabel('Zeitreihen'));
+  root.append(sectionLabel(t('stats.section.series')));
   root.append(el('div.fx-stats', [
-    stat('Zeitreihen', fmt.int(ser.total), `${fmt.int(ser.withObservations)} mit Beobachtungen`),
-    stat('mit ≥ 2 Perioden', fmt.int(ser.multiPeriod), isNum(share(ser.multiPeriod, ser.total)) ? `${fmt.pct(share(ser.multiPeriod, ser.total) * 100)} aller Reihen` : null),
-    stat('Prüfung fällig', fmt.int(ser.dueForCheck), 'neue Periode erwartet oder nie geprüft', isNum(ser.dueForCheck) && ser.dueForCheck > 0 ? 'warn' : 'ok'),
-    stat('nie geprüft', fmt.int(ser.neverChecked), 'noch kein Abgleich mit der Quelle', isNum(ser.neverChecked) && ser.neverChecked > 0 ? 'warn' : 'ok'),
+    stat(t('stats.section.series'), fmt.int(ser.total), t('stats.series.with_obs', { n: fmt.int(ser.withObservations) })),
+    stat(t('stats.series.multi_period'), fmt.int(ser.multiPeriod), isNum(share(ser.multiPeriod, ser.total)) ? t('stats.series.multi_share', { pct: fmt.pct(share(ser.multiPeriod, ser.total) * 100) }) : null),
+    stat(t('stats.series.due'), fmt.int(ser.dueForCheck), t('stats.series.due_sub'), isNum(ser.dueForCheck) && ser.dueForCheck > 0 ? 'warn' : 'ok'),
+    stat(t('stats.series.never'), fmt.int(ser.neverChecked), t('stats.series.never_sub'), isNum(ser.neverChecked) && ser.neverChecked > 0 ? 'warn' : 'ok'),
   ]));
   const three = el('div.grid.grid--3');
   const hist = arr(ser.periodsHistogram).map((h) => ({ label: h.periods, value: h.series, cls: h.periods === '1' ? 'fx-col--soft' : 'fx-col' }));
-  three.append(card({}, colFrame('Perioden je Reihe', 'Perioden', 'Wie viele Zeitpunkte jede Reihe hat. Blass = nur eine Periode (noch keine Reihe im eigentlichen Sinn).', hist, 'Perioden', 'Reihen',
-    legend([{ swatch: 'var(--chart-series)', label: '≥ 2 Perioden' }, { swatch: 'var(--chart-series-2)', label: '1 Periode' }])).el));
-  three.append(card({}, colFrame('Spannweite in Jahren', 'Spannweite', 'Abstand zwischen erster und letzter Periode, nur Reihen mit mindestens zwei Perioden.', arr(ser.spanYears).map((h) => ({ label: h.span === '0' ? '< 1' : h.span, value: h.series, cls: 'fx-col' })), 'Jahre', 'Reihen').el));
-  three.append(card({}, colFrame('Aktualität der letzten Periode', 'Aktualität', `Alter der jüngsten Periode je Reihe, gemessen am Jahr ${now.getFullYear()}. Schraffiert = Reihe ohne auswertbare Periode.`,
-    arr(ser.freshness).map((h) => ({ label: bucketLabel(h.bucket), value: h.series, cls: /ohne/.test(h.bucket) ? 'fx-col--hatch' : 'fx-col' })), 'Alter', 'Reihen').el));
+  three.append(card({}, colFrame(t('stats.series.periods_title'), t('stats.series.periods_accent'), t('stats.series.periods_sub'), hist, t('stats.series.periods_accent'), t('stats.series.axis_series'),
+    legend([{ swatch: 'var(--chart-series)', label: t('stats.series.legend_multi') }, { swatch: 'var(--chart-series-2)', label: t('stats.series.legend_single') }])).el));
+  three.append(card({}, colFrame(t('stats.series.span_title'), t('stats.series.span_accent'), t('stats.series.span_sub'), arr(ser.spanYears).map((h) => ({ label: h.span === '0' ? '< 1' : h.span, value: h.series, cls: 'fx-col' })), t('stats.series.axis_years'), t('stats.series.axis_series')).el));
+  three.append(card({}, colFrame(t('stats.series.fresh_title'), t('stats.series.fresh_accent'), t('stats.series.fresh_sub', { year: now.getFullYear() }),
+    arr(ser.freshness).map((h) => ({ label: bucketLabel(h), value: h.series, cls: h.code === 'none' || /ohne/.test(h.bucket) ? 'fx-col--hatch' : 'fx-col' })), t('stats.series.axis_age'), t('stats.series.axis_series')).el));
   root.append(three);
-  const topCard = card({ title: 'Längste Zeitreihen', accent: 'Längste', sub: 'Die zwölf Reihen mit den meisten Perioden.' });
+  const topCard = card({ title: t('stats.series.top_title'), accent: t('stats.series.top_accent'), sub: t('stats.series.top_sub') });
   topCard.append(dataTable([
-    { key: 'name', label: 'Reihe', render: (r) => el('span.fx-cell-clamp', { title: `${r.name ?? r.id}${r.id ? ` (${r.id})` : ''}` }, r.name ?? r.id) },
-    { key: 'publisher', label: 'Herausgeber', render: (r) => el('span.fx-cell-clamp', { title: r.publisher ?? '' }, r.publisher ?? '–') },
-    { key: 'periods', label: 'Perioden', num: true, fmt: fmt.int },
-    { key: 'range', label: 'Zeitraum', render: (r) => `${r.first ?? '?'} – ${r.last ?? '?'}` },
-    { key: 'unit', label: 'Einheit', render: (r) => r.unit ?? '–' },
-  ], arr(ser.top), { compact: true, empty: 'Keine Reihen mit mindestens zwei Perioden.' }));
+    { key: 'name', label: t('stats.col.series'), render: (r) => el('span.fx-cell-clamp', { title: `${r.name ?? r.id}${r.id ? ` (${r.id})` : ''}` }, r.name ?? r.id) },
+    { key: 'publisher', label: t('stats.col.publisher'), render: (r) => el('span.fx-cell-clamp', { title: r.publisher ?? '' }, r.publisher ?? '–') },
+    { key: 'periods', label: t('stats.series.periods_accent'), num: true, fmt: fmt.int },
+    { key: 'range', label: t('stats.col.range'), render: (r) => `${r.first ?? '?'} – ${r.last ?? '?'}` },
+    { key: 'unit', label: t('stats.col.unit'), render: (r) => r.unit ?? '–' },
+  ], arr(ser.top), { compact: true, empty: t('stats.series.top_empty') }));
   root.append(topCard);
 
   // ---------- 6 Abdeckung über die Zeit
-  root.append(sectionLabel('Abdeckung über die Zeit'));
+  root.append(sectionLabel(t('stats.section.coverage')));
   const cov = f.coverage ?? {};
   const covPanels = [
-    { key: 'obs', title: 'Beobachtungen nach Periodenjahr', rows: arr(cov.observationsByYear) },
-    { key: 'doc', title: 'Dokumente nach Erscheinungsjahr', rows: arr(cov.documentsByPublishedYear) },
-    { key: 'fc', title: 'Prognosen nach Zieljahr', rows: arr(cov.forecastTargetYears) },
+    { key: 'obs', title: t('stats.coverage.obs'), rows: arr(cov.observationsByYear) },
+    { key: 'doc', title: t('stats.coverage.doc'), rows: arr(cov.documentsByPublishedYear) },
+    { key: 'fc', title: t('stats.coverage.fc'), rows: arr(cov.forecastTargetYears) },
   ];
   const allYears = covPanels.flatMap((p) => p.rows.map((r) => r.year)).filter(isNum);
-  const f6 = chartFrame({ title: 'Wofür Fundus Belege hat', accent: 'Belege', sub: `Drei Kleinvielfache auf derselben Jahresachse, jede mit eigener Skala (die Höchstwerte stehen rechts im Titel). Linie = ${now.getFullYear()}. Zeitpunkte vor 1990 und mehr als 15 Jahre voraus sind nicht gezählt.` });
+  const f6 = chartFrame({ title: t('stats.coverage.title'), accent: t('stats.coverage.accent'), sub: t('stats.coverage.sub', { year: now.getFullYear() }) });
   if (allYears.length) {
     const y0 = Math.min(...allYears), y1 = Math.max(...allYears, now.getFullYear());
     const cats = d3.range(y0, y1 + 1);
-    panelColumns(f6.plot, { cats, catLabel: String, tickEvery: 5, marker: now.getFullYear(), panels: covPanels.map((p) => ({ title: p.title, values: new Map(p.rows.map((r) => [r.year, r.n])) })), tipTitle: (c) => `Jahr ${c}` });
-    f6.table([{ key: 'year', label: 'Jahr' }, ...covPanels.map((p) => ({ key: p.key, label: p.title, num: true, render: (r) => fmt.int(r[p.key] ?? 0) }))],
+    panelColumns(f6.plot, { cats, catLabel: String, tickEvery: 5, marker: now.getFullYear(), panels: covPanels.map((p) => ({ title: p.title, values: new Map(p.rows.map((r) => [r.year, r.n])) })), tipTitle: (c) => t('stats.coverage.tip_year', { year: c }) });
+    f6.table([{ key: 'year', label: t('stats.col.year') }, ...covPanels.map((p) => ({ key: p.key, label: p.title, num: true, render: (r) => fmt.int(r[p.key] ?? 0) }))],
       cats.map((y) => ({ year: y, ...Object.fromEntries(covPanels.map((p) => [p.key, p.rows.find((r) => r.year === y)?.n ?? 0])) })).filter((r) => covPanels.some((p) => r[p.key])).reverse());
-  } else f6.plot.append(emptyNote('Keine Jahresangaben geliefert.'));
+  } else f6.plot.append(emptyNote(t('stats.coverage.empty')));
   root.append(card({}, f6.el));
 
   // ---------- 7 Prognosen
-  root.append(sectionLabel('Prognosen'));
+  root.append(sectionLabel(t('stats.kind.forecasts')));
   const seven = el('div.grid.grid--2');
   const byT = arr(fc.byTargetYear).filter((r) => isNum(r.year));
   const present = OUTCOME.filter((o) => byT.some((r) => r[o.key] > 0));
-  const f7 = chartFrame({ title: 'Prognosen nach Zieljahr', accent: 'Zieljahr', sub: `Je Zieljahr gestapelt nach Ergebnis. Grau hinterlegt = Zieljahr vorbei; dort sollte nichts mehr „offen“ sein.${byT.some((r) => r.year > now.getFullYear() + 12) ? ` Zieljahre nach ${now.getFullYear() + 12} sind zu „später“ zusammengefasst.` : ''}`,
+  const f7 = chartFrame({ title: t('stats.coverage.fc'), accent: t('stats.forecast.accent'), sub: t('stats.forecast.sub', { later: byT.some((r) => r.year > now.getFullYear() + 12) ? t('stats.forecast.sub_later', { year: now.getFullYear() + 12 }) : '' }),
     legend: legend(present.map((o) => (o.hatch ? { hatch: true, label: o.label } : { swatch: o.swatch, label: o.label }))) });
   if (byT.length) {
     const cut = now.getFullYear() + 12;
@@ -226,184 +228,186 @@ export function render(root, data, ctx) {
     const cats = d3.range(yMin, yMax + 1).map(String);
     const rowsMap = new Map(cats.map((c) => [c, Object.fromEntries(OUTCOME.map((o) => [o.key, 0]))]));
     const later = byT.filter((r) => r.year > cut);
-    if (later.length) { cats.push('später'); rowsMap.set('später', Object.fromEntries(OUTCOME.map((o) => [o.key, 0]))); }
-    for (const r of byT) { const k = r.year > cut ? 'später' : String(r.year); const t = rowsMap.get(k); for (const o of OUTCOME) t[o.key] += r[o.key] ?? 0; }
-    stackedColumns(f7.plot, { cats, rows: rowsMap, segments: present.length ? present : OUTCOME.slice(0, 2), shadeBefore: String(now.getFullYear()), shadeLabel: 'Zieljahr vorbei', tickEvery: 2, tipTitle: (c) => (c === 'später' ? `Zieljahr nach ${cut}` : `Zieljahr ${c}`) });
-    f7.table([{ key: 'year', label: 'Zieljahr' }, ...OUTCOME.map((o) => ({ key: o.key, label: o.label, num: true, fmt: fmt.int }))], byT);
-  } else f7.plot.append(emptyNote('Keine Prognosen mit Zieljahr.'));
+    const LATER = t('stats.forecast.later');
+    if (later.length) { cats.push(LATER); rowsMap.set(LATER, Object.fromEntries(OUTCOME.map((o) => [o.key, 0]))); }
+    for (const r of byT) { const k = r.year > cut ? LATER : String(r.year); const row = rowsMap.get(k); for (const o of OUTCOME) row[o.key] += r[o.key] ?? 0; }
+    stackedColumns(f7.plot, { cats, rows: rowsMap, segments: present.length ? present : OUTCOME.slice(0, 2), shadeBefore: String(now.getFullYear()), shadeLabel: t('stats.forecast.shade'), tickEvery: 2, tipTitle: (c) => (c === LATER ? t('stats.forecast.tip_later', { year: cut }) : t('stats.forecast.tip_year', { year: c })) });
+    f7.table([{ key: 'year', label: t('stats.forecast.accent') }, ...OUTCOME.map((o) => ({ key: o.key, label: o.label, num: true, fmt: fmt.int }))], byT);
+  } else f7.plot.append(emptyNote(t('stats.forecast.empty')));
   seven.append(card({}, f7.el));
 
-  const res = card({ title: 'Auflösung', accent: 'Auflösung', sub: 'Eine Prognose wird nach dem Zieljahr gegen den eingetretenen Wert geprüft: getroffen, teilweise, verfehlt oder nicht entscheidbar.' });
+  const res = card({ title: t('stats.resolution.title'), accent: t('stats.resolution.title'), sub: t('stats.resolution.sub') });
   const bo = fc.byOutcome ?? {};
   res.append(el('div.fx-stats.fx-stats--tight', [
-    stat('gesamt', fmt.int(fc.total), null),
-    stat('offen', fmt.int(bo.open), 'Zieljahr noch nicht erreicht'),
-    stat('fällig', fmt.int(bo.due), 'wartet auf Auflösung', isNum(bo.due) && bo.due > 0 ? 'warn' : 'ok'),
-    stat('aufgelöst', fmt.int(fc.resolved), isNum(fc.resolved) && fc.resolved > 0 ? `${fmt.int(bo.hit)} getroffen · ${fmt.int(bo.partly)} teilweise · ${fmt.int(bo.miss)} verfehlt` : 'noch keine'),
+    stat(t('stats.resolution.total'), fmt.int(fc.total), null),
+    stat(t('stats.outcome.open'), fmt.int(bo.open), t('stats.resolution.open_sub')),
+    stat(t('stats.outcome.due'), fmt.int(bo.due), t('stats.resolution.due_sub'), isNum(bo.due) && bo.due > 0 ? 'warn' : 'ok'),
+    stat(t('stats.resolution.resolved'), fmt.int(fc.resolved), isNum(fc.resolved) && fc.resolved > 0 ? t('stats.resolution.resolved_sub', { hit: fmt.int(bo.hit), partly: fmt.int(bo.partly), miss: fmt.int(bo.miss) }) : t('stats.resolution.none_yet')),
   ]));
   if (isNum(fc.hitRate) && fc.resolved > 0) {
-    res.append(el('div.compare', el('div.compare__num', fmt.pct(fc.hitRate * 100)), el('div', el('div', `Trefferquote über ${fmt.int(fc.resolved)} aufgelöste Prognosen`), el('div.small.muted', '„teilweise“ zählt halb; „nicht entscheidbar“ zählt nicht.'))));
-  } else res.append(emptyNote(`Noch keine Prognose aufgelöst – die Trefferquote erscheint ab der ersten Auflösung.${isNum(fc.pastTargetUnresolved) && fc.pastTargetUnresolved ? ` ${fmt.int(fc.pastTargetUnresolved)} Prognosen haben ihr Zieljahr bereits hinter sich.` : ''}`));
-  res.append(dl([['Mit Zeitreihe verknüpft', isNum(fc.linkedToSeries) ? `${fmt.int(fc.linkedToSeries)} von ${fmt.int(fc.total)} (Auflösung gegen die Reihe möglich)` : null], ['Zieljahr vorbei, unaufgelöst', isNum(fc.pastTargetUnresolved) ? fmt.int(fc.pastTargetUnresolved) : null]]));
+    res.append(el('div.compare', el('div.compare__num', fmt.pct(fc.hitRate * 100)), el('div', el('div', t('stats.resolution.hit_rate', { n: fmt.int(fc.resolved), count: fc.resolved })), el('div.small.muted', t('stats.resolution.hit_rate_note')))));
+  } else res.append(emptyNote(t('stats.resolution.empty', { past: isNum(fc.pastTargetUnresolved) && fc.pastTargetUnresolved ? t('stats.resolution.empty_past', { n: fmt.int(fc.pastTargetUnresolved), count: fc.pastTargetUnresolved }) : '' })));
+  res.append(dl([[t('stats.resolution.linked'), isNum(fc.linkedToSeries) ? t('stats.resolution.linked_value', { n: fmt.int(fc.linkedToSeries), total: fmt.int(fc.total) }) : null], [t('stats.resolution.past_unresolved'), isNum(fc.pastTargetUnresolved) ? fmt.int(fc.pastTargetUnresolved) : null]]));
   seven.append(res);
   root.append(seven);
-  const due = card({ title: 'Fällige Prognosen', accent: 'Fällige', sub: `Öffentliche Prognosen mit Ergebnis „fällig“, älteste Zielperiode zuerst${arr(fc.dueList).length >= 12 ? ' (höchstens zwölf)' : ''}.` });
+  const due = card({ title: t('stats.kpi.due_forecasts'), accent: t('stats.due.accent'), sub: t('stats.due.sub', { max: arr(fc.dueList).length >= 12 ? t('stats.due.sub_max') : '' }) });
   due.append(dataTable([
-    { key: 'target_period', label: 'Ziel', render: (r) => r.target_period ?? '–' },
-    { key: 'statement', label: 'Aussage', render: (r) => el('span.fx-cell-clamp.fx-cell-clamp--wide', { title: r.statement ?? '' }, r.statement ?? '–') },
-    { key: 'value', label: 'Wert', num: true, render: (r) => (isNum(r.value) ? `${fmt.num1(r.value).replace(/\.0$/, '')}${r.unit ? ` ${r.unit}` : ''}` : '–') },
-    { key: 'who', label: 'Quelle', render: (r) => el('span.fx-cell-clamp', { title: r.who ?? '' }, r.who ?? '–') },
-  ], arr(fc.dueList), { compact: true, empty: 'Keine fälligen Prognosen.' }));
+    { key: 'target_period', label: t('stats.col.target'), render: (r) => r.target_period ?? '–' },
+    { key: 'statement', label: t('stats.col.statement'), render: (r) => el('span.fx-cell-clamp.fx-cell-clamp--wide', { title: r.statement ?? '' }, r.statement ?? '–') },
+    { key: 'value', label: t('stats.col.value'), num: true, render: (r) => (isNum(r.value) ? `${fmt.num1(r.value).replace(/\.0$/, '')}${r.unit ? ` ${r.unit}` : ''}` : '–') },
+    { key: 'who', label: t('stats.col.source'), render: (r) => el('span.fx-cell-clamp', { title: r.who ?? '' }, r.who ?? '–') },
+  ], arr(fc.dueList), { compact: true, empty: t('stats.due.empty') }));
   root.append(due);
 
   // ---------- 8 Quellen
-  root.append(sectionLabel('Quellen'));
+  root.append(sectionLabel(t('stats.section.sources')));
   const eight = el('div.grid.grid--2');
-  const pt = arr(src.publisherTypes).map((r) => ({ label: PUB_TYPE[r.type] ?? r.type, n: r.documents, sub: `${fmt.int(r.publishers)} Verlage` }));
-  eight.append(card({}, simpleBars('Dokumente je Verlagstyp', 'Verlagstyp', 'Wer die Quellendokumente herausgibt: Anzahl Dokumente je Typ, darunter die Zahl der Verlage.', pt, 'Typ', { unit: 'Dokumente' }).el));
-  const tp = arr(src.topPublishers).map((r) => ({ label: r.name ?? r.id, n: r.items, sub: `${PUB_TYPE[r.type] ?? r.type ?? 'Typ unbekannt'} · ${fmt.int(r.documents)} ${r.documents === 1 ? 'Dokument' : 'Dokumente'}` }));
-  eight.append(card({}, simpleBars('Ergiebigste Verlage', 'Verlage', 'Einträge je Verlag (die 15 ergiebigsten). Viele Einträge aus wenigen Dokumenten = grosse Datensammlungen.', tp, 'Verlag', { unit: 'Einträge' }).el));
+  const pt = arr(src.publisherTypes).map((r) => ({ label: PUB_TYPE[r.type] ?? r.type, n: r.documents, sub: t('stats.sources.publishers_n', { n: fmt.int(r.publishers), count: r.publishers }) }));
+  eight.append(card({}, simpleBars(t('stats.sources.by_type_title'), t('stats.sources.by_type_accent'), t('stats.sources.by_type_sub'), pt, t('stats.col.type'), { unit: t('stats.unit.documents') }).el));
+  const tp = arr(src.topPublishers).map((r) => ({ label: r.name ?? r.id, n: r.items, sub: t('stats.sources.top_sub', { type: PUB_TYPE[r.type] ?? r.type ?? t('stats.sources.type_unknown'), docs: t('stats.sources.documents_n', { n: fmt.int(r.documents), count: r.documents }) }) }));
+  eight.append(card({}, simpleBars(t('stats.sources.top_title'), t('stats.sources.top_accent'), t('stats.sources.top_bars_sub'), tp, t('stats.col.publisher_short'), { unit: t('stats.col.items') }).el));
   root.append(eight);
   const eight2 = el('div.grid.grid--2');
   const dk = Object.entries(src.byKind ?? {}).map(([k, n]) => ({ label: DOC_KIND[k] ?? k, n }));
-  eight2.append(card({}, simpleBars('Dokumentarten', 'Dokumentarten', 'Art der Quellendokumente.', dk, 'Art', { unit: 'Dokumente' }).el));
-  const ac = card({ title: 'Erschliessung und Konzentration', accent: 'Konzentration', sub: 'Wie gut die Quellen wieder auffindbar sind und wie stark sich die Belege auf wenige Verlage stützen.' });
+  eight2.append(card({}, simpleBars(t('stats.sources.doc_kinds'), t('stats.sources.doc_kinds'), t('stats.sources.doc_kinds_sub'), dk, t('stats.col.kind'), { unit: t('stats.unit.documents') }).el));
+  const ac = card({ title: t('stats.sources.access_title'), accent: t('stats.sources.access_accent'), sub: t('stats.sources.access_sub') });
   const doc = src.documents;
   const sb = el('div.fx-shares');
-  sb.append(shareRow('mit URL', src.withUrl, doc, 'Dokumente mit Web-Adresse'));
-  sb.append(shareRow('mit DOI', src.withDoi, doc, 'Dokumente mit DOI (vor allem Fachaufsätze)'));
-  sb.append(shareRow('von Anbietern', src.vendor, doc, 'Dokumente von Herstellern/Anbietern – Eigeninteresse möglich'));
-  sb.append(shareRow('Top-10-Verlage', isNum(src.top10Share) ? src.top10Share : null, 1, 'Anteil der Einträge aus den zehn ergiebigsten Verlagen', true));
-  sb.append(shareRow('Verlage mit nur einem Dokument', src.publishersWithOneDocument, totals.publisher, 'Anteil der Verlage, von denen genau ein Dokument stammt'));
+  sb.append(shareRow(t('stats.sources.with_url'), src.withUrl, doc, t('stats.sources.with_url_note')));
+  sb.append(shareRow(t('stats.sources.with_doi'), src.withDoi, doc, t('stats.sources.with_doi_note')));
+  sb.append(shareRow(t('stats.sources.vendor'), src.vendor, doc, t('stats.sources.vendor_note')));
+  sb.append(shareRow(t('stats.sources.top10'), isNum(src.top10Share) ? src.top10Share : null, 1, t('stats.sources.top10_note'), true));
+  sb.append(shareRow(t('stats.sources.single_doc'), src.publishersWithOneDocument, totals.publisher, t('stats.sources.single_doc_note')));
   ac.append(sb);
   eight2.append(ac);
   root.append(eight2);
 
   // ---------- 9 Datenqualität
-  root.append(sectionLabel('Datenqualität'));
+  root.append(sectionLabel(t('stats.kpi.quality')));
   if (cl) root.append(renderCleanup(cl, ctx));
   const nine = el('div.grid.grid--2');
-  const qc = card({ title: 'Lücken und Konflikte', accent: 'Lücken', sub: 'Anzahl betroffener Einträge und Anteil an der jeweiligen Grundmenge. Balken = Anteil; ab 10 % markiert.' });
+  const qc = card({ title: t('stats.quality.gaps_title'), accent: t('stats.quality.gaps_accent'), sub: t('stats.quality.gaps_sub') });
+  // Vierter Wert: Schlüssel des Hinweises „{n} von {base} <Grundmenge>“ (ganzer Satz je Grundmenge, keine Verkettung).
   const qrows = [
-    ['Beobachtungen ohne Grundgesamtheit', q.observationsWithoutPopulation, totals.observation, 'Beobachtungen'],
-    ['Zitate ohne Sprecher', q.quotesWithoutSpeaker, totals.quote, 'Zitate'],
-    ['Beobachtungen ohne Periode', q.observationsWithoutPeriod, totals.observation, 'Beobachtungen'],
-    ['Beobachtungen ohne Einheit', q.observationsWithoutUnit, totals.observation, 'Beobachtungen'],
-    ['Einträge ohne Quelle', q.itemsWithoutSource, items, 'Einträge'],
-    ['Umstrittene Einträge', q.disputed, items, 'Einträge'],
-    ['Zurückgezogene Einträge', q.retracted, items, 'Einträge'],
+    [t('stats.quality.obs_no_population'), q.observationsWithoutPopulation, totals.observation, 'stats.quality.of_observations'],
+    [t('stats.quality.quotes_no_speaker'), q.quotesWithoutSpeaker, totals.quote, 'stats.quality.of_quotes'],
+    [t('stats.quality.obs_no_period'), q.observationsWithoutPeriod, totals.observation, 'stats.quality.of_observations'],
+    [t('stats.quality.obs_no_unit'), q.observationsWithoutUnit, totals.observation, 'stats.quality.of_observations'],
+    [t('stats.quality.items_no_source'), q.itemsWithoutSource, items, 'stats.quality.of_items'],
+    [t('stats.quality.disputed'), q.disputed, items, 'stats.quality.of_items'],
+    [t('stats.quality.retracted'), q.retracted, items, 'stats.quality.of_items'],
   ];
   const ql = el('div.fx-shares');
-  for (const [label, n, base, what] of qrows) ql.append(shareRow(label, n, base, `${fmt.int(n)} von ${fmt.int(base)} ${what}`, false, true));
+  for (const [label, n, base, whatKey] of qrows) ql.append(shareRow(label, n, base, t(whatKey, { n: fmt.int(n), base: fmt.int(base) }), false, true));
   qc.append(ql);
-  qc.append(el('p.small.muted', `${fmt.int(q.mergedDuplicates)} Dubletten wurden beim Import zusammengeführt (Herkunft bleibt je Projekt erhalten).`));
+  qc.append(el('p.small.muted', t('stats.quality.merged', { n: fmt.int(q.mergedDuplicates), count: q.mergedDuplicates })));
   nine.append(qc);
   const units = arr(q.unitsTop).map((u) => ({ label: u.unit, n: u.n }));
-  const uf = simpleBars('Einheiten der Beobachtungen', 'Einheiten', `${fmt.int(q.distinctUnits)} verschiedene Einheiten; hier die zwölf häufigsten. Viele Schreibweisen derselben Grösse (z. B. „USD m“ und „USD bn“) erschweren Vergleiche.`, units, 'Einheit', { unit: 'Beob.' });
+  const uf = simpleBars(t('stats.quality.units_title'), t('stats.quality.units_accent'), t('stats.quality.units_sub', { n: fmt.int(q.distinctUnits) }), units, t('stats.col.unit'), { unit: t('stats.unit.obs_short') });
   nine.append(card({}, uf.el));
   root.append(nine);
 
   // ---------- 10 Aktivität (30 Tage)
-  root.append(sectionLabel('Aktivität (30 Tage)'));
+  root.append(sectionLabel(t('stats.section.activity')));
   const ten = el('div.grid.grid--2');
   const end = d3.timeDay.floor(now);
   const days = d3.timeDays(d3.timeDay.offset(end, -29), d3.timeDay.offset(end, 1)).map((d) => d3.timeFormat('%Y-%m-%d')(d));
   const actDays = arr(act.days);
-  const f10 = chartFrame({ title: 'Änderungen je Tag', accent: 'Änderungen', sub: 'Einträge im Änderungsprotokoll, getrennt nach Herkunft: Importe aus den Projekten, Sitzungen über den MCP-Server, Wartung (Zusammenführen, Prüfen). Jede Zeile hat ihre eigene Skala.' });
+  const f10 = chartFrame({ title: t('stats.activity.changes_title'), accent: t('stats.activity.changes_accent'), sub: t('stats.activity.changes_sub') });
   if (actDays.length) {
     const pick = (k) => new Map(actDays.map((d) => [d.date, d[k] ?? 0]));
-    panelColumns(f10.plot, { cats: days, catLabel: (c) => fmt.dateShort(c), tickEvery: 7, panels: [{ title: 'Importe', values: pick('imports') }, { title: 'Sitzungen (MCP)', values: pick('sessions') }, { title: 'Wartung', values: pick('maintenance') }], tipTitle: (c) => fmt.date(c), panelH: 64 });
-    if (actDays.length < 3) f10.setHint(`Erst ${actDays.length === 1 ? 'ein Tag' : `${actDays.length} Tage`} mit Änderungen protokolliert (seit ${fmt.date(actDays[0].date)}).`);
-  } else f10.plot.append(emptyNote('Keine Änderungen in den letzten 30 Tagen.'));
-  f10.table([{ key: 'date', label: 'Tag', render: (r) => fmt.date(r.date) }, { key: 'imports', label: 'Importe', num: true, fmt: fmt.int }, { key: 'sessions', label: 'Sitzungen', num: true, fmt: fmt.int }, { key: 'maintenance', label: 'Wartung', num: true, fmt: fmt.int }], [...actDays].reverse());
+    panelColumns(f10.plot, { cats: days, catLabel: (c) => fmt.dateShort(c), tickEvery: 7, panels: [{ title: t('stats.activity.imports'), values: pick('imports') }, { title: t('stats.activity.sessions_mcp'), values: pick('sessions') }, { title: t('stats.activity.maintenance'), values: pick('maintenance') }], tipTitle: (c) => fmt.date(c), panelH: 64 });
+    if (actDays.length < 3) f10.setHint(t('stats.activity.few_days', { n: actDays.length, count: actDays.length, date: fmt.date(actDays[0].date) }));
+  } else f10.plot.append(emptyNote(t('stats.activity.changes_empty')));
+  f10.table([{ key: 'date', label: t('stats.col.day'), render: (r) => fmt.date(r.date) }, { key: 'imports', label: t('stats.activity.imports'), num: true, fmt: fmt.int }, { key: 'sessions', label: t('stats.activity.sessions'), num: true, fmt: fmt.int }, { key: 'maintenance', label: t('stats.activity.maintenance'), num: true, fmt: fmt.int }], [...actDays].reverse());
   ten.append(card({}, f10.el));
   const byTool = arr(act.toolCalls30d);
-  const f10b = chartFrame({ title: 'MCP-Werkzeugaufrufe', accent: 'Werkzeugaufrufe', sub: 'Wie oft Sitzungen Fundus über den MCP-Server abfragen – je Tag und je Werkzeug (30 Tage).' });
+  const f10b = chartFrame({ title: t('stats.activity.calls_title'), accent: t('stats.activity.calls_accent'), sub: t('stats.activity.calls_sub') });
   if (callsByDay.length) {
-    panelColumns(f10b.plot, { cats: days, catLabel: (c) => fmt.dateShort(c), tickEvery: 7, panels: [{ title: 'Aufrufe pro Tag', values: new Map(callsByDay.map((d) => [d.date, d.calls])) }], tipTitle: (c) => fmt.date(c), panelH: 72 });
+    panelColumns(f10b.plot, { cats: days, catLabel: (c) => fmt.dateShort(c), tickEvery: 7, panels: [{ title: t('stats.activity.calls_per_day'), values: new Map(callsByDay.map((d) => [d.date, d.calls])) }], tipTitle: (c) => fmt.date(c), panelH: 72 });
   }
-  if (byTool.length) hbars(f10b.plot, byTool.map((t) => ({ label: t.tool, values: { n: t.calls } })), { segments: [{ key: 'n', label: 'Aufrufe', cls: 'fx-seg--series' }], format: fmt.int, sort: true });
-  if (!callsByDay.length && !byTool.length) f10b.plot.append(emptyNote('Noch keine Werkzeugaufrufe protokolliert. Die Zählung beginnt mit dem ersten Aufruf nach Einführung der Nutzungstabelle – fehlende Balken heissen hier „nicht erfasst“, nicht „null Nutzung“.'));
+  if (byTool.length) hbars(f10b.plot, byTool.map((tc) => ({ label: tc.tool, values: { n: tc.calls } })), { segments: [{ key: 'n', label: t('stats.activity.calls'), cls: 'fx-seg--series' }], format: fmt.int, sort: true });
+  if (!callsByDay.length && !byTool.length) f10b.plot.append(emptyNote(t('stats.activity.calls_empty')));
   f10b.plot.append(dl([
-    ['Letzter Import', act.lastImport ? `${fmt.dateTime(act.lastImport)} (${fmt.ago(act.lastImport)})` : null],
-    ['Letzte Sitzungs-Schreibung', act.lastSessionWrite ? `${fmt.dateTime(act.lastSessionWrite)} (${fmt.ago(act.lastSessionWrite)})` : null],
-    ['Schreibvorgänge aus Sitzungen (7 T.)', isNum(act.sessionWrites7d) ? fmt.int(act.sessionWrites7d) : null],
-    ['Neue Einträge aus Sitzungen (30 T.)', isNum(act.sessionInserts30d) ? fmt.int(act.sessionInserts30d) : null],
+    [t('stats.activity.last_import'), act.lastImport ? t('stats.activity.when', { date: fmt.dateTime(act.lastImport), ago: fmt.ago(act.lastImport) }) : null],
+    [t('stats.activity.last_session_write'), act.lastSessionWrite ? t('stats.activity.when', { date: fmt.dateTime(act.lastSessionWrite), ago: fmt.ago(act.lastSessionWrite) }) : null],
+    [t('stats.activity.writes_7d'), isNum(act.sessionWrites7d) ? fmt.int(act.sessionWrites7d) : null],
+    [t('stats.activity.inserts_30d'), isNum(act.sessionInserts30d) ? fmt.int(act.sessionInserts30d) : null],
   ]));
-  f10b.table([{ key: 'tool', label: 'Werkzeug' }, { key: 'calls', label: 'Aufrufe (30 T.)', num: true, fmt: fmt.int }], byTool);
+  f10b.table([{ key: 'tool', label: t('stats.col.tool') }, { key: 'calls', label: t('stats.activity.calls_30d'), num: true, fmt: fmt.int }], byTool);
   ten.append(card({}, f10b.el));
   root.append(ten);
 
   // ---------- 11 Betrieb
-  root.append(sectionLabel('Betrieb'));
+  root.append(sectionLabel(t('stats.section.ops')));
   const st = opsState(svc);
-  root.append(card({ title: 'Betrieb auf dem Spark', accent: 'Betrieb', sub: `MCP-Server, Snapshot- und Import-Timer (systemd auf Hero), Sicherungskopie und Datenbank. Gesamt: ${{ ok: 'alles läuft', warn: 'Achtung', crit: 'kritisch', unknown: 'keine Angaben' }[st] ?? st}.` }, opsList(svc)));
+  root.append(card({ title: t('stats.ops.title'), accent: t('stats.section.ops'), sub: t('stats.ops.sub', { state: { ok: t('stats.ops.state_ok'), warn: t('stats.ops.state_warn'), crit: t('stats.ops.state_crit'), unknown: t('stats.ops.state_unknown') }[st] ?? st }) }, opsList(svc)));
 }
 
 /* ---------------------------------------------------------------- Folien und Grafiken */
-const EX_KIND = { chart: 'Charts', slide: 'Text- und Strukturfolien', section: 'Abschnittsfolien', poster: 'Poster' };
-const EX_KIND_SUB = { chart: 'enthalten eine Datengrafik', slide: 'Text, Framework, Diagramm', section: 'Kapiteltrenner, Agenda, Titel', poster: 'nicht 16:9' };
-const EX_PALETTE = { hsg: 'HSG-Grün', blue: 'Blau' };
+const EX_KIND = { chart: t('stats.exkind.chart'), slide: t('stats.exkind.slide'), section: t('stats.exkind.section'), poster: t('stats.exkind.poster') };
+const EX_KIND_SUB = { chart: t('stats.exkind.chart_sub'), slide: t('stats.exkind.slide_sub'), section: t('stats.exkind.section_sub'), poster: t('stats.exkind.poster_sub') };
+const EX_PALETTE = { hsg: t('stats.palette.hsg'), blue: t('stats.palette.blue') };
 const EX_POLICY = {
-  share_everything: ['alles geteilt', 'Jede Folie ist in allen Projekten sichtbar und übernehmbar.'],
-  internal_default: ['intern, ausser freigegeben', 'Folien sind nur im eigenen Projekt sichtbar, bis sie einzeln freigegeben werden.'],
-  auto_sources: ['nach Quellen', 'Öffentlich, wenn alle Quellen öffentlich sind und kein interner Beleg verknüpft ist.'],
+  share_everything: [t('stats.policy.share_everything'), t('stats.policy.share_everything_note')],
+  internal_default: [t('stats.policy.internal_default'), t('stats.policy.internal_default_note')],
+  auto_sources: [t('stats.policy.auto_sources'), t('stats.policy.auto_sources_note')],
 };
 const EX_DENSITY = [
   { key: 'OK', label: 'OK', cls: 'fx-seg--ok', swatch: 'var(--state-ok)' },
-  { key: 'CHECK', label: 'prüfen', cls: 'fx-seg--warn', swatch: 'var(--state-warn)' },
-  { key: 'SPLIT', label: 'aufteilen', cls: 'fx-seg--crit', swatch: 'var(--state-crit)' },
+  { key: 'CHECK', label: t('stats.density.check'), cls: 'fx-seg--warn', swatch: 'var(--state-warn)' },
+  { key: 'SPLIT', label: t('stats.density.split'), cls: 'fx-seg--crit', swatch: 'var(--state-crit)' },
 ];
 
 const DS_PORTAL = `${FUNDUS_PORTAL}#daten`;
 function renderDatasets(root, d) {
-  root.append(sectionLabel('Datensätze'));
-  root.append(el('div.row.fx-portal', el('a.btn.btn--primary', { href: DS_PORTAL, target: '_blank', rel: 'noopener' }, 'Datensätze im Fundus-Portal ansehen'),
-    el('span.small.muted', 'Grosse Tabellen für Analysen: gespeichert als Original und Parquet, vom lokalen Modell beschrieben, über MCP auffindbar und abfragbar.')));
-  if (!d.datasets) { root.append(card({}, emptyNote('Noch keine Datensätze. Sessions legen sie mit fundus_dataset_add ab, im Portal unter Bibliothek → Datensätze.'))); return; }
+  root.append(sectionLabel(t('stats.kpi.datasets')));
+  root.append(el('div.row.fx-portal', el('a.btn.btn--primary', { href: DS_PORTAL, target: '_blank', rel: 'noopener' }, t('stats.datasets.portal_link')),
+    el('span.small.muted', t('stats.datasets.portal_note'))));
+  if (!d.datasets) { root.append(card({}, emptyNote(t('stats.datasets.empty')))); return; }
   const top = el('div.grid.grid--2');
-  const st = card({ title: 'Bestand', accent: 'Bestand', sub: 'Aktuelle Versionen; „gespeichert“ zählt alle Versionen samt Parquet-Kopien auf dem Spark.' });
+  const st = card({ title: t('stats.section.stock'), accent: t('stats.section.stock'), sub: t('stats.datasets.stock_sub') });
   st.append(el('div.fx-stats',
-    stat('Datensätze', fmt.int(d.datasets), `${fmt.int(d.with_versions)} mit mehreren Versionen${d.removed ? ` · ${fmt.int(d.removed)} gelöscht (30 Tage)` : ''}`),
-    stat('Tabellen', fmt.int(d.tables), `${fmt.int(d.documents)} Begleitdokumente`),
-    stat('Zeilen', fmt.int(d.rows), `${fmt.int(d.columns)} Spalten`),
-    stat('Speicher', fmt.bytes(d.bytes_stored), `davon aktuelle Dateien ${fmt.bytes(d.bytes_current)}`),
-    stat('Beschrieben', `${fmt.int(d.described)} von ${fmt.int(d.datasets)}`, d.pending ? `${fmt.int(d.pending)} warten auf das Modell` : 'vom lokalen Modell', d.failed ? 'warn' : d.pending ? 'unknown' : 'ok'),
-    stat('Intern', fmt.int(d.internal), 'Kunden- oder eigene Daten, nur für ihr Projekt'),
-    stat('Update fällig', fmt.int(arr(d.updateDue).length), `von ${fmt.int(d.tracked ?? 0)} Datensätzen mit Rhythmus`, arr(d.updateDue).length ? 'warn' : (d.tracked ? 'ok' : null))));
+    stat(t('stats.kpi.datasets'), fmt.int(d.datasets), t('stats.datasets.versions_sub', { n: fmt.int(d.with_versions), removed: d.removed ? t('stats.datasets.removed', { n: fmt.int(d.removed) }) : '' })),
+    stat(t('stats.datasets.tables'), fmt.int(d.tables), t('stats.datasets.documents_sub', { n: fmt.int(d.documents) })),
+    stat(t('stats.col.rows'), fmt.int(d.rows), t('stats.datasets.columns_sub', { n: fmt.int(d.columns) })),
+    stat(t('stats.datasets.storage'), fmt.bytes(d.bytes_stored), t('stats.datasets.current_sub', { size: fmt.bytes(d.bytes_current) })),
+    stat(t('stats.datasets.described'), t('stats.datasets.described_value', { n: fmt.int(d.described), total: fmt.int(d.datasets) }), d.pending ? t('stats.datasets.pending', { n: fmt.int(d.pending) }) : t('stats.datasets.by_model'), d.failed ? 'warn' : d.pending ? 'unknown' : 'ok'),
+    stat(t('stats.datasets.internal'), fmt.int(d.internal), t('stats.datasets.internal_sub')),
+    stat(t('stats.datasets.update_due'), fmt.int(arr(d.updateDue).length), t('stats.datasets.tracked_sub', { n: fmt.int(d.tracked ?? 0) }), arr(d.updateDue).length ? 'warn' : (d.tracked ? 'ok' : null))));
   if (arr(d.updateDue).length) {
-    st.append(el('p.small', el('strong', 'Neue Ausgabe fällig: '), ...arr(d.updateDue).flatMap((x, i) => [i ? ' · ' : '',
+    st.append(el('p.small', el('strong', t('stats.datasets.new_edition_due')), ...arr(d.updateDue).flatMap((x, i) => [i ? ' · ' : '',
       el('a', { href: `${FUNDUS_PORTAL}#daten?d=${x.slug}`, target: '_blank', rel: 'noopener', title: x.update_hint ?? '' }, x.title), x.next_expected ? ` (${x.next_expected})` : ''])));
   }
   top.append(st);
-  const lg = card({ title: 'Grösste Datensätze', accent: 'Grösste', sub: 'Nach Zeilen der aktuellen Version.' });
+  const lg = card({ title: t('stats.datasets.largest_title'), accent: t('stats.datasets.largest_accent'), sub: t('stats.datasets.largest_sub') });
   lg.append(dataTable([
-    { key: 'title', label: 'Datensatz', render: (r) => el('a.fx-cell-clamp', { href: `${FUNDUS_PORTAL}#daten?d=${r.slug}`, target: '_blank', rel: 'noopener', title: r.title }, r.title) },
-    { key: 'rows', label: 'Zeilen', num: true, render: (r) => fmt.int(r.rows) },
-    { key: 'bytes', label: 'Grösse', num: true, render: (r) => fmt.bytes(r.bytes) },
+    { key: 'title', label: t('stats.col.dataset'), render: (r) => el('a.fx-cell-clamp', { href: `${FUNDUS_PORTAL}#daten?d=${r.slug}`, target: '_blank', rel: 'noopener', title: r.title }, r.title) },
+    { key: 'rows', label: t('stats.col.rows'), num: true, render: (r) => fmt.int(r.rows) },
+    { key: 'bytes', label: t('stats.col.size'), num: true, render: (r) => fmt.bytes(r.bytes) },
   ], arr(d.largest), { compact: true }));
   top.append(lg);
   root.append(top);
   const mid = el('div.grid.grid--2');
-  mid.append(card({}, simpleBars('Nach Projekt', 'Projekt', 'Datensätze je Projekt.', arr(d.byProject).map((r) => ({ label: r.project, n: r.datasets })), 'Projekt', { unit: 'Datensätze' }).el));
-  mid.append(card({}, simpleBars('Formate', 'Formate', 'Dateien der aktuellen Versionen nach Format (Tabellen und Begleitdokumente; Parquet = so geliefert).', arr(d.formats).map((r) => ({ label: r.format, sub: fmt.bytes(r.bytes), n: r.files })), 'Format', { unit: 'Dateien' }).el));
+  mid.append(card({}, simpleBars(t('stats.datasets.by_project_title'), t('stats.accent.project'), t('stats.datasets.by_project_sub'), arr(d.byProject).map((r) => ({ label: r.project, n: r.datasets })), t('stats.col.project'), { unit: t('stats.kpi.datasets') }).el));
+  mid.append(card({}, simpleBars(t('stats.datasets.formats'), t('stats.datasets.formats'), t('stats.datasets.formats_sub'), arr(d.formats).map((r) => ({ label: r.format, sub: fmt.bytes(r.bytes), n: r.files })), t('stats.col.format'), { unit: t('stats.unit.files') }).el));
   root.append(mid);
   const days = arr(d.callsByDay).map((x) => x.date);
-  const fu = chartFrame({ title: 'Nutzung durch Sessions', accent: 'Nutzung', sub: 'Neue Datensätze und Versionen sowie MCP-Aufrufe je Tag (30 Tage): ablegen, suchen, öffnen und abfragen.' });
+  const fu = chartFrame({ title: t('stats.datasets.usage_title'), accent: t('stats.datasets.usage_accent'), sub: t('stats.datasets.usage_sub') });
   if (days.length) {
     panelColumns(fu.plot, { cats: days, catLabel: (c) => fmt.dateShort(c), tickEvery: 7, panelH: 52, tipTitle: (c) => fmt.date(c), panels: [
-      { title: 'Neu abgelegt (Datensätze, Versionen)', values: new Map(arr(d.addedByDay).map((x) => [x.date, x.n])) },
-      { title: 'Gesucht (fundus_dataset_search)', values: new Map(arr(d.callsByDay).map((x) => [x.date, x.search])) },
-      { title: 'Geöffnet, abgefragt (fundus_dataset)', values: new Map(arr(d.callsByDay).map((x) => [x.date, x.use])) }] });
+      { title: t('stats.datasets.panel_added'), values: new Map(arr(d.addedByDay).map((x) => [x.date, x.n])) },
+      { title: t('stats.datasets.panel_searched'), values: new Map(arr(d.callsByDay).map((x) => [x.date, x.search])) },
+      { title: t('stats.datasets.panel_used'), values: new Map(arr(d.callsByDay).map((x) => [x.date, x.use])) }] });
     const added = new Map(arr(d.addedByDay).map((x) => [x.date, x.n]));
-    fu.table([{ key: 'date', label: 'Tag', render: (r) => fmt.date(r.date) }, { key: 'added', label: 'Neu', num: true }, { key: 'search', label: 'Gesucht', num: true },
-      { key: 'use', label: 'Geöffnet/abgefragt', num: true }], [...arr(d.callsByDay)].reverse().map((x) => ({ ...x, added: added.get(x.date) ?? 0 })));
+    fu.table([{ key: 'date', label: t('stats.col.day'), render: (r) => fmt.date(r.date) }, { key: 'added', label: t('stats.datasets.col_added'), num: true }, { key: 'search', label: t('stats.datasets.col_searched'), num: true },
+      { key: 'use', label: t('stats.datasets.col_used'), num: true }], [...arr(d.callsByDay)].reverse().map((x) => ({ ...x, added: added.get(x.date) ?? 0 })));
   }
-  const nw = card({ title: 'Zuletzt abgelegt', accent: 'Zuletzt' });
+  const nw = card({ title: t('stats.datasets.newest_title'), accent: t('stats.datasets.newest_accent') });
   nw.append(dataTable([
-    { key: 'title', label: 'Datensatz', render: (r) => el('a.fx-cell-clamp', { href: `${FUNDUS_PORTAL}#daten?d=${r.slug}`, target: '_blank', rel: 'noopener', title: r.title }, r.title) },
-    { key: 'created_at', label: 'Abgelegt', render: (r) => fmt.dateTime(String(r.created_at).replace(' ', 'T')) },
-    { key: 'by', label: 'Von', render: (r) => (r.by ?? '–').replace(/^mcp:?/, 'Session ') },
+    { key: 'title', label: t('stats.col.dataset'), render: (r) => el('a.fx-cell-clamp', { href: `${FUNDUS_PORTAL}#daten?d=${r.slug}`, target: '_blank', rel: 'noopener', title: r.title }, r.title) },
+    { key: 'created_at', label: t('stats.datasets.col_created'), render: (r) => fmt.dateTime(String(r.created_at).replace(' ', 'T')) },
+    { key: 'by', label: t('stats.datasets.col_by'), render: (r) => (r.by ?? '–').replace(/^mcp:?/, t('stats.datasets.by_session')) },
   ], arr(d.newest), { compact: true }));
   const bot = el('div.grid.grid--2');
   bot.append(card({}, fu.el), nw);
@@ -415,84 +419,84 @@ function renderExhibits(root, ex, now) {
   const decks = ex.decks ?? {};
   const dens = ex.density ?? {};
   const use = ex.usage ?? {};
-  const pol = EX_POLICY[ex.policy] ?? [ex.policy ?? 'unbekannt', null];
+  const pol = EX_POLICY[ex.policy] ?? [ex.policy ?? t('stats.pubtype.unknown'), null];
   root.append(el('div.fx-stats', [
-    stat('Folien', fmt.int(ex.logical), 'logische Folien (jede Fassung zählt einmal)'),
-    stat('Versionen', fmt.int(ex.versions), isNum(ex.logical) && ex.logical > 0 ? `Ø ${fmt.num1(ex.versions / ex.logical)} je Folie` : null),
-    stat('Decks', fmt.int(decks.count), isNum(decks.memberships) ? `${fmt.int(decks.memberships)} Folienplätze in Decks` : null),
-    stat('mit Skript', isNum(ex.withScriptShare) ? fmt.pct(ex.withScriptShare * 100) : '–', 'erzeugendes Skript gefunden – übernehmbar statt nachbauen'),
-    stat('Freigabe', pol[0], `${fmt.int(ex.shared)} geteilt · ${fmt.int(ex.internal)} intern`, ex.policy === 'share_everything' ? 'ok' : null),
+    stat(t('stats.exhibits.slides'), fmt.int(ex.logical), t('stats.exhibits.logical_sub')),
+    stat(t('stats.exhibits.versions'), fmt.int(ex.versions), isNum(ex.logical) && ex.logical > 0 ? t('stats.exhibits.per_slide', { n: fmt.num1(ex.versions / ex.logical) }) : null),
+    stat(t('stats.exhibits.decks'), fmt.int(decks.count), isNum(decks.memberships) ? t('stats.exhibits.deck_places', { n: fmt.int(decks.memberships) }) : null),
+    stat(t('stats.exhibits.with_script'), isNum(ex.withScriptShare) ? fmt.pct(ex.withScriptShare * 100) : '–', t('stats.exhibits.with_script_sub')),
+    stat(t('stats.exhibits.sharing'), pol[0], t('stats.exhibits.sharing_sub', { shared: fmt.int(ex.shared), internal: fmt.int(ex.internal) }), ex.policy === 'share_everything' ? 'ok' : null),
   ]));
 
   const two = el('div.grid.grid--2');
   const projRows = projects.map((p) => ({ label: p.project, values: { logical: p.logical ?? 0, more: Math.max(0, (p.versions ?? 0) - (p.logical ?? 0)) }, p }))
     .sort((a, b) => b.values.logical - a.values.logical);   // nach Folien, nicht nach Versionen (Zahl rechts = Folien)
-  const fp = chartFrame({ title: 'Folien je Projekt', accent: 'Projekt', sub: 'Blau = logische Folien, blass = zusätzliche Versionen (Überarbeitungen, Palettenvarianten). Daneben die Zahl der Decks.',
-    legend: legend([{ swatch: 'var(--chart-series)', label: 'Folien' }, { swatch: 'var(--chart-series-2)', label: 'weitere Versionen' }]) });
-  if (projRows.length) hbars(fp.plot, projRows, { segments: [{ key: 'logical', label: 'Folien', cls: 'fx-seg--series' }, { key: 'more', label: 'weitere Versionen', cls: 'fx-seg--soft' }], format: fmt.int,
-    valueText: (r) => fmt.int(r.p.logical), sub: (r) => `${fmt.int(r.p.versions)} Versionen · ${fmt.int(r.p.decks)} ${r.p.decks === 1 ? 'Deck' : 'Decks'}` });
-  else fp.plot.append(emptyNote('Noch keine Folien eingelagert.'));
-  fp.table([{ key: 'label', label: 'Projekt' }, { key: 'l', label: 'Folien', num: true, render: (r) => fmt.int(r.p.logical) }, { key: 'v', label: 'Versionen', num: true, render: (r) => fmt.int(r.p.versions) }, { key: 'd', label: 'Decks', num: true, render: (r) => fmt.int(r.p.decks) }], projRows);
+  const fp = chartFrame({ title: t('stats.exhibits.by_project_title'), accent: t('stats.accent.project'), sub: t('stats.exhibits.by_project_sub'),
+    legend: legend([{ swatch: 'var(--chart-series)', label: t('stats.exhibits.slides') }, { swatch: 'var(--chart-series-2)', label: t('stats.exhibits.more_versions') }]) });
+  if (projRows.length) hbars(fp.plot, projRows, { segments: [{ key: 'logical', label: t('stats.exhibits.slides'), cls: 'fx-seg--series' }, { key: 'more', label: t('stats.exhibits.more_versions'), cls: 'fx-seg--soft' }], format: fmt.int,
+    valueText: (r) => fmt.int(r.p.logical), sub: (r) => t('stats.exhibits.project_sub', { versions: fmt.int(r.p.versions), decks: t('stats.exhibits.decks_n', { n: fmt.int(r.p.decks), count: r.p.decks }) }) });
+  else fp.plot.append(emptyNote(t('stats.exhibits.empty')));
+  fp.table([{ key: 'label', label: t('stats.col.project') }, { key: 'l', label: t('stats.exhibits.slides'), num: true, render: (r) => fmt.int(r.p.logical) }, { key: 'v', label: t('stats.exhibits.versions'), num: true, render: (r) => fmt.int(r.p.versions) }, { key: 'd', label: t('stats.exhibits.decks'), num: true, render: (r) => fmt.int(r.p.decks) }], projRows);
   two.append(card({}, fp.el));
 
   const end = d3.timeDay.floor(now);
   const days = d3.timeDays(d3.timeDay.offset(end, -29), d3.timeDay.offset(end, 1)).map((d) => d3.timeFormat('%Y-%m-%d')(d));
   const vbd = arr(ex.versionsByDay);
-  const fv = chartFrame({ title: 'Neue Versionen je Tag', accent: 'Versionen', sub: 'Eingelagerte Versionen nach Datum des Inhalts (30 Tage). Neue Renders registriert der mck-exhibit-Skill automatisch; die Erstbefüllung trägt das Datum der Originaldateien.' });
+  const fv = chartFrame({ title: t('stats.exhibits.per_day_title'), accent: t('stats.exhibits.per_day_accent'), sub: t('stats.exhibits.per_day_sub') });
   if (vbd.length) {
-    panelColumns(fv.plot, { cats: days, catLabel: (c) => fmt.dateShort(c), tickEvery: 7, panels: [{ title: 'neue Versionen', values: new Map(vbd.map((d) => [d.date, d.n])) }], tipTitle: (c) => fmt.date(c), panelH: 96 });
-    fv.plot.append(dl([['Neu in 7 Tagen', fmt.int(ex.versions7d)], ['Neu in 30 Tagen', fmt.int(ex.versions30d)]]));
-  } else fv.plot.append(emptyNote('Keine Versionen in den letzten 30 Tagen.'));
-  fv.table([{ key: 'date', label: 'Tag', render: (r) => fmt.date(r.date) }, { key: 'n', label: 'neue Versionen', num: true, fmt: fmt.int }], [...vbd].filter((d) => d.n).reverse());
+    panelColumns(fv.plot, { cats: days, catLabel: (c) => fmt.dateShort(c), tickEvery: 7, panels: [{ title: t('stats.exhibits.new_versions'), values: new Map(vbd.map((d) => [d.date, d.n])) }], tipTitle: (c) => fmt.date(c), panelH: 96 });
+    fv.plot.append(dl([[t('stats.exhibits.new_7d'), fmt.int(ex.versions7d)], [t('stats.exhibits.new_30d'), fmt.int(ex.versions30d)]]));
+  } else fv.plot.append(emptyNote(t('stats.exhibits.per_day_empty')));
+  fv.table([{ key: 'date', label: t('stats.col.day'), render: (r) => fmt.date(r.date) }, { key: 'n', label: t('stats.exhibits.new_versions'), num: true, fmt: fmt.int }], [...vbd].filter((d) => d.n).reverse());
   two.append(card({}, fv.el));
   root.append(two);
 
   const three = el('div.grid.grid--3');
   const kinds = Object.entries(ex.byKind ?? {}).map(([k, n]) => ({ label: EX_KIND[k] ?? k, n, sub: EX_KIND_SUB[k] ?? null }));
-  three.append(card({}, simpleBars('Art', 'Art', 'Was eingelagert ist. Charts enthalten eine Datengrafik; reine Zeichnungen (Diagramm, Schema) zählen als Folie.', kinds, 'Art', { unit: 'Folien' }).el));
+  three.append(card({}, simpleBars(t('stats.col.kind'), t('stats.col.kind'), t('stats.exhibits.kind_sub'), kinds, t('stats.col.kind'), { unit: t('stats.exhibits.slides') }).el));
   const ct = arr(ex.topChartTypes).map((r) => ({ label: r.type, n: r.n }));
-  three.append(card({}, simpleBars('Grafiktypen', 'Grafiktypen', 'Erkannte Grafikbausteine (mck_charts und ältere SVG-/HTML-Grafiken), die zehn häufigsten. Eine Folie kann mehrere enthalten.', ct, 'Typ', { unit: 'Folien' }).el));
-  const dc = chartFrame({ title: 'Dichteprüfung', accent: 'Dichte', sub: `Urteil des Komplexitäts-Checks (density.py) über ${fmt.int(dens.measured)} vermessene Folien: „aufteilen“ heisst, der Inhalt gehört auf zwei Folien.`,
+  three.append(card({}, simpleBars(t('stats.exhibits.chart_types'), t('stats.exhibits.chart_types'), t('stats.exhibits.chart_types_sub'), ct, t('stats.col.type'), { unit: t('stats.exhibits.slides') }).el));
+  const dc = chartFrame({ title: t('stats.exhibits.density_title'), accent: t('stats.exhibits.density_accent'), sub: t('stats.exhibits.density_sub', { n: fmt.int(dens.measured) }),
     legend: legend(EX_DENSITY.map((d) => ({ swatch: d.swatch, label: d.label }))) });
   if (isNum(dens.measured) && dens.measured > 0) {
     const sh = el('div.fx-shares');
     for (const d of EX_DENSITY) {
-      const row = shareRow(d.label, dens[d.key], dens.measured, `${fmt.int(dens[d.key])} von ${fmt.int(dens.measured)} Folien`);
+      const row = shareRow(d.label, dens[d.key], dens.measured, t('stats.exhibits.of_slides', { n: fmt.int(dens[d.key]), base: fmt.int(dens.measured) }));
       row.querySelector('.fx-bar__seg')?.classList.replace('fx-seg--series', d.cls);
       sh.append(row);
     }
     dc.plot.append(sh);
     const pal = ex.byPalette ?? {};
     dc.plot.append(dl([
-      ['Palette', Object.entries(pal).map(([k, n]) => `${EX_PALETTE[k] ?? k} ${fmt.int(n)}`).join(' · ') || null],
-      ['Sprache', Object.entries(ex.byLanguage ?? {}).map(([k, n]) => `${k === 'unknown' ? 'unbekannt' : k.toUpperCase()} ${fmt.int(n)}`).join(' · ') || null],
+      [t('stats.exhibits.palette'), Object.entries(pal).map(([k, n]) => `${EX_PALETTE[k] ?? k} ${fmt.int(n)}`).join(' · ') || null],
+      [t('stats.exhibits.language'), Object.entries(ex.byLanguage ?? {}).map(([k, n]) => `${k === 'unknown' ? t('stats.pubtype.unknown') : k.toUpperCase()} ${fmt.int(n)}`).join(' · ') || null],
     ]));
-  } else dc.plot.append(emptyNote('Noch keine Folie vermessen.'));
-  dc.table([{ key: 'label', label: 'Urteil' }, { key: 'n', label: 'Folien', num: true, fmt: fmt.int }], EX_DENSITY.map((d) => ({ label: d.label, n: dens[d.key] ?? 0 })));
+  } else dc.plot.append(emptyNote(t('stats.exhibits.density_empty')));
+  dc.table([{ key: 'label', label: t('stats.exhibits.verdict') }, { key: 'n', label: t('stats.exhibits.slides'), num: true, fmt: fmt.int }], EX_DENSITY.map((d) => ({ label: d.label, n: dens[d.key] ?? 0 })));
   three.append(card({}, dc.el));
   root.append(three);
 
   const two2 = el('div.grid.grid--2');
-  const fu = chartFrame({ title: 'Wiederverwendung', accent: 'Wiederverwendung', sub: 'Ob Sitzungen vorhandene Folien finden und öffnen: Abrufe über fundus_exhibit und Suchen, deren erste zehn Treffer eine Folie enthielten (30 Tage). Gezählt wird erst seit der Einführung am 25.10.2026.' });
+  const fu = chartFrame({ title: t('stats.exhibits.reuse'), accent: t('stats.exhibits.reuse'), sub: t('stats.exhibits.reuse_sub') });
   const calls = arr(use.exhibitCallsByDay), hits = arr(use.searchHitsByDay);
   if (calls.length || hits.length) {
-    panelColumns(fu.plot, { cats: days, catLabel: (c) => fmt.dateShort(c), tickEvery: 7, panels: [{ title: 'Folien-Abrufe (fundus_exhibit)', values: new Map(calls.map((d) => [d.date, d.calls])) }, { title: 'Suchen mit Folien-Treffer', values: new Map(hits.map((d) => [d.date, d.searches])) }], tipTitle: (c) => fmt.date(c), panelH: 56 });
+    panelColumns(fu.plot, { cats: days, catLabel: (c) => fmt.dateShort(c), tickEvery: 7, panels: [{ title: t('stats.exhibits.panel_calls'), values: new Map(calls.map((d) => [d.date, d.calls])) }, { title: t('stats.exhibits.panel_hits'), values: new Map(hits.map((d) => [d.date, d.searches])) }], tipTitle: (c) => fmt.date(c), panelH: 56 });
   }
   fu.plot.append(dl([
-    ['Folien geöffnet (30 T.)', isNum(use.views30d) ? `${fmt.int(use.views30d)} (Abrufe + Bild-/HTML-Downloads)` : null],
-    ['Suchen gezielt nach Folien', isNum(use.kindFilterSearches30d) ? fmt.int(use.kindFilterSearches30d) : null],
+    [t('stats.kpi.views'), isNum(use.views30d) ? t('stats.exhibits.views_value', { n: fmt.int(use.views30d) }) : null],
+    [t('stats.exhibits.targeted'), isNum(use.kindFilterSearches30d) ? fmt.int(use.kindFilterSearches30d) : null],
   ]));
-  fu.table([{ key: 'date', label: 'Tag', render: (r) => fmt.date(r.date) }, { key: 'calls', label: 'Abrufe', num: true, fmt: fmt.int }, { key: 'searches', label: 'Suchen mit Treffer', num: true, fmt: fmt.int }],
+  fu.table([{ key: 'date', label: t('stats.col.day'), render: (r) => fmt.date(r.date) }, { key: 'calls', label: t('stats.exhibits.col_calls'), num: true, fmt: fmt.int }, { key: 'searches', label: t('stats.exhibits.col_hits'), num: true, fmt: fmt.int }],
     days.map((d) => ({ date: d, calls: calls.find((x) => x.date === d)?.calls ?? 0, searches: hits.find((x) => x.date === d)?.searches ?? 0 })).filter((r) => r.calls || r.searches).reverse());
   two2.append(card({}, fu.el));
 
-  const tv = card({ title: 'Meistgeöffnete Folien', accent: 'Meistgeöffnete', sub: `Die fünf am häufigsten geöffneten Folien der letzten 30 Tage. Freigabe-Regel: ${pol[0]}${pol[1] ? ` – ${pol[1]}` : ''}` });
+  const tv = card({ title: t('stats.exhibits.top_title'), accent: t('stats.exhibits.top_accent'), sub: t('stats.exhibits.top_sub', { policy: pol[0], note: pol[1] ? ` – ${pol[1]}` : '' }) });
   tv.append(dataTable([
-    { key: 'title', label: 'Folie', render: (r) => el('span.fx-cell-clamp.fx-cell-clamp--wide', { title: `${r.title ?? ''} (#${r.id})` }, r.title || `#${r.id}`) },
-    { key: 'project', label: 'Projekt', render: (r) => r.project ?? '–' },
-    { key: 'kind', label: 'Art', render: (r) => EX_KIND[r.kind] ?? r.kind ?? '–' },
-    { key: 'views', label: 'geöffnet', num: true, fmt: fmt.int },
-  ], arr(use.topViewed), { compact: true, empty: 'Noch keine Folie geöffnet.' }));
+    { key: 'title', label: t('stats.exhibits.col_slide'), render: (r) => el('span.fx-cell-clamp.fx-cell-clamp--wide', { title: `${r.title ?? ''} (#${r.id})` }, r.title || `#${r.id}`) },
+    { key: 'project', label: t('stats.col.project'), render: (r) => r.project ?? '–' },
+    { key: 'kind', label: t('stats.col.kind'), render: (r) => EX_KIND[r.kind] ?? r.kind ?? '–' },
+    { key: 'views', label: t('stats.exhibits.col_views'), num: true, fmt: fmt.int },
+  ], arr(use.topViewed), { compact: true, empty: t('stats.exhibits.top_empty') }));
   two2.append(tv);
   root.append(two2);
 }
@@ -500,13 +504,14 @@ function renderExhibits(root, ex, now) {
 /* ---------------------------------------------------------------- Fehler-/Leerzustand */
 // ---------- Aufräumen (fundus/cleanup.py, REST /api/cleanup)
 const CLEAN_CLASSES = [
-  ['variant', 'Schreibvarianten', 'Regionen nicht als Code (z. B. „United States“ statt „US“), Einheiten, überzählige Leerzeichen', true],
-  ['safe', 'Sichere Dubletten', 'identische Datenpunkte derselben Quelle, Dokumente mit gleicher DOI oder gleicher URL und gleichem Titel, Herausgeber mit gleichem Namen', true],
-  ['orphan', 'Verwaiste Herausgeber', 'Herausgeber ohne Dokument und ohne Reihe', true],
-  ['probable', 'Wahrscheinliche Dubletten', 'gleicher Titel und Herausgeber, ähnliche Formulierung bei gleichem Wert, gleiche Reihen-Definition, Reihen ohne Werte – du entscheidest', false],
-  ['contradiction', 'Widersprüche', 'dieselbe Quelle, Kennzahl, Zeitraum und Region mit verschiedenen Werten – du entscheidest', false],
+  ['variant', t('stats.cleanup.variant'), t('stats.cleanup.variant_sub'), true],
+  ['safe', t('stats.cleanup.safe'), t('stats.cleanup.safe_sub'), true],
+  ['orphan', t('stats.cleanup.orphan'), t('stats.cleanup.orphan_sub'), true],
+  ['probable', t('stats.cleanup.probable'), t('stats.cleanup.probable_sub'), false],
+  ['contradiction', t('stats.cleanup.contradiction'), t('stats.cleanup.contradiction_sub'), false],
 ];
-const RUN_KIND = { apply: 'Sichere Korrekturen', decide: 'Entscheidung', undo: 'Rückgängig', analyze: 'Prüfung' };
+const RUN_KIND = { apply: t('stats.cleanup.kind_apply'), decide: t('stats.cleanup.kind_decide'), undo: t('stats.cleanup.kind_undo'), analyze: t('stats.cleanup.kind_analyze') };
+const RUN_DONE = { variant: 'stats.cleanup.done_variant', safe: 'stats.cleanup.done_safe', orphan: 'stats.cleanup.done_orphan' };
 
 async function cleanupPost(body) {
   const r = await fetch('/api/cleanup', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -518,44 +523,44 @@ async function cleanupPost(body) {
 function renderCleanup(c, ctx) {
   const cls = c.classes ?? {};
   const autoGroups = sum(CLEAN_CLASSES.filter((x) => x[3]).map(([k]) => cls[k]?.groups));
-  const box = card({ title: 'Aufräumen', accent: 'Aufräumen', sub: `Dubletten, Schreibvarianten, Widersprüche und verwaiste Einträge. Die Prüfung läuft jede Nacht automatisch${c.last_analysis ? ` (zuletzt ${fmt.dateTime(c.last_analysis.replace(' ', 'T'))})` : ''}; geändert wird nur auf Knopfdruck. Jeder Lauf ist rückgängig zu machen.` });
+  const box = card({ title: t('stats.cleanup.title'), accent: t('stats.cleanup.title'), sub: t('stats.cleanup.sub', { last: c.last_analysis ? t('stats.cleanup.sub_last', { date: fmt.dateTime(c.last_analysis.replace(' ', 'T')) }) : '' }) });
   const rows = el('div.fx-shares');
   for (const [k, label, sub, auto] of CLEAN_CLASSES) {
     const v = cls[k] ?? {};
     rows.append(el('div.fx-cleanrow', mark(v.groups ? (auto ? 'warn' : 'info') : 'ok'),
       el('span.fx-cleanrow__label', el('strong', label), el('span.small.muted', ` – ${sub}`)),
-      el('span.fx-cleanrow__n', v.groups ? `${fmt.int(v.groups)} Befunde · ${fmt.int(v.records)} Datensätze` : 'keine'),
-      el('span.small.muted', auto ? 'automatisch' : 'Entscheidung')));
+      el('span.fx-cleanrow__n', v.groups ? t('stats.cleanup.findings', { groups: fmt.int(v.groups), records: fmt.int(v.records) }) : t('stats.cleanup.none')),
+      el('span.small.muted', auto ? t('stats.cleanup.auto') : t('stats.cleanup.decision'))));
   }
   box.append(rows);
   const status = el('p.small.fx-cleanstatus', { role: 'status', 'aria-live': 'polite' });
-  const check = el('button.btn', { type: 'button' }, 'Jetzt prüfen');
-  const apply = el('button.btn.btn--primary', { type: 'button', disabled: !c.auto_records }, c.auto_records ? `Sichere Korrekturen ausführen (${fmt.int(c.auto_records)} Datensätze)` : 'Keine sicheren Korrekturen offen');
-  const decide = el('a.btn', { href: '#datenqualitaet' }, `Vorschläge entscheiden (${fmt.int(c.open_decisions ?? 0)})`);
+  const check = el('button.btn', { type: 'button' }, t('stats.cleanup.check_now'));
+  const apply = el('button.btn.btn--primary', { type: 'button', disabled: !c.auto_records }, c.auto_records ? t('stats.cleanup.apply_n', { n: fmt.int(c.auto_records) }) : t('stats.cleanup.apply_none'));
+  const decide = el('a.btn', { href: '#datenqualitaet' }, t('stats.cleanup.decide_n', { n: fmt.int(c.open_decisions ?? 0) }));
   const busy = (on) => { check.disabled = on; apply.disabled = on || !c.auto_records; };
   const watch = () => {
     const tick = async () => {
       try {
         const s = await fetch('/api/cleanup', { cache: 'no-store' }).then((r) => r.json());
         const j = s.job ?? {};
-        if (j.state === 'running') { status.textContent = `${RUN_KIND[j.action] ?? j.action} läuft seit ${j.started?.slice(11)} …`; setTimeout(tick, 2000); return; }
+        if (j.state === 'running') { status.textContent = t('stats.cleanup.running', { what: RUN_KIND[j.action] ?? j.action, time: j.started?.slice(11) }); setTimeout(tick, 2000); return; }
         busy(false);
-        if (j.state === 'failed') { status.textContent = `Fehlgeschlagen: ${j.error}`; return; }
-        if (j.state === 'done') { ctx.toast?.(`${RUN_KIND[j.action] ?? j.action} fertig${isNum(j.result?.score) ? ` – Datenqualität ${fmt.num1(j.result.score * 100)} %` : ''}.`); ctx.reload?.(); }
-      } catch (e) { status.textContent = `Stand nicht abrufbar: ${e.message}`; busy(false); }
+        if (j.state === 'failed') { status.textContent = t('stats.cleanup.failed', { msg: j.error }); return; }
+        if (j.state === 'done') { ctx.toast?.(t('stats.cleanup.done', { what: RUN_KIND[j.action] ?? j.action, score: isNum(j.result?.score) ? t('stats.cleanup.done_score', { pct: fmt.num1(j.result.score * 100) }) : '' })); ctx.reload?.(); }
+      } catch (e) { status.textContent = t('stats.cleanup.status_failed', { msg: e.message }); busy(false); }
     };
     tick();
   };
   const run = async (body) => {
-    busy(true); status.textContent = 'Gestartet …';
+    busy(true); status.textContent = t('stats.cleanup.started');
     try { await cleanupPost(body); watch(); } catch (e) { status.textContent = e.message; busy(false); }
   };
   check.addEventListener('click', () => run({ action: 'analyze' }));
   apply.addEventListener('click', async () => {
-    const ex = [cls.variant?.groups ? `${fmt.int(cls.variant.records)} Schreibvarianten vereinheitlichen` : null,
-      cls.safe?.groups ? `${fmt.int(cls.safe.groups)} sichere Dubletten zusammenführen` : null,
-      cls.orphan?.groups ? `${fmt.int(cls.orphan.groups)} verwaiste Herausgeber entfernen` : null].filter(Boolean).join(', ');
-    if (await confirmDialog({ title: 'Sichere Korrekturen ausführen?', text: `${ex}. Vorher wird die Datenbank gesichert; der Lauf lässt sich unten rückgängig machen. Folien behalten ihre Belege (Umleitung auf den zusammengeführten Eintrag).`, confirmLabel: 'Ausführen' }))
+    const ex = [cls.variant?.groups ? t('stats.cleanup.ex_variant', { n: fmt.int(cls.variant.records) }) : null,
+      cls.safe?.groups ? t('stats.cleanup.ex_safe', { n: fmt.int(cls.safe.groups) }) : null,
+      cls.orphan?.groups ? t('stats.cleanup.ex_orphan', { n: fmt.int(cls.orphan.groups) }) : null].filter(Boolean).join(', ');
+    if (await confirmDialog({ title: t('stats.cleanup.confirm_title'), text: t('stats.cleanup.confirm_text', { list: ex }), confirmLabel: t('stats.cleanup.confirm_label') }))
       run({ action: 'apply' });
   });
   box.append(el('div.row.fx-cleanactions', check, apply, decide), status);
@@ -564,35 +569,35 @@ function renderCleanup(c, ctx) {
     const list = el('ul.small.fx-cleanruns');
     for (const r of runs.slice(0, 6)) {
       const s = r.summary ?? {};
-      const what = r.kind === 'apply' ? Object.entries(s.done ?? {}).filter(([, v]) => v.groups).map(([k, v]) => `${fmt.int(v.records)} ${({ variant: 'Varianten', safe: 'Dubletten', orphan: 'Verwaiste' })[k] ?? k}`).join(', ')
-        : r.kind === 'decide' ? `${fmt.int(s.records)} Datensätze (${s.action})` : r.kind === 'undo' ? `Lauf ${s.undone} zurückgenommen` : '';
-      const li = el('li', `${fmt.dateTime(r.started_at.replace(' ', 'T'))} · ${RUN_KIND[r.kind] ?? r.kind}${what ? ` · ${what}` : ''}${r.state === 'undone' ? ' · zurückgenommen' : ''} `);
+      const what = r.kind === 'apply' ? Object.entries(s.done ?? {}).filter(([, v]) => v.groups).map(([k, v]) => (RUN_DONE[k] ? t(RUN_DONE[k], { n: fmt.int(v.records) }) : `${fmt.int(v.records)} ${k}`)).join(', ')
+        : r.kind === 'decide' ? t('stats.cleanup.decided', { n: fmt.int(s.records), action: s.action }) : r.kind === 'undo' ? t('stats.cleanup.undone_run', { run: s.undone }) : '';
+      const li = el('li', `${fmt.dateTime(r.started_at.replace(' ', 'T'))} · ${RUN_KIND[r.kind] ?? r.kind}${what ? ` · ${what}` : ''}${r.state === 'undone' ? t('stats.cleanup.undone_suffix') : ''} `);
       if ((r.kind === 'apply' || r.kind === 'decide') && r.state === 'done') {
-        const u = el('button.btn.btn--small', { type: 'button' }, 'Rückgängig');
+        const u = el('button.btn.btn--small', { type: 'button' }, t('common.action.undo'));
         u.addEventListener('click', async () => {
-          if (await confirmDialog({ title: 'Lauf rückgängig machen?', text: 'Alle Datensätze, die dieser Lauf geändert hat, gehen auf den Stand davor zurück – auch wenn sie seither noch einmal bearbeitet wurden.', confirmLabel: 'Rückgängig machen' }))
+          if (await confirmDialog({ title: t('stats.cleanup.undo_title'), text: t('stats.cleanup.undo_text'), confirmLabel: t('stats.cleanup.undo_label') }))
             run({ action: 'undo', run: r.id });
         });
         li.append(u);
       }
       list.append(li);
     }
-    box.append(el('div', el('span.label', 'Letzte Läufe'), list));
+    box.append(el('div', el('span.label', t('stats.cleanup.recent_runs')), list));
   }
-  if (arr(c.running).length) { status.textContent = 'Ein Lauf ist gerade aktiv …'; busy(true); watch(); }
+  if (arr(c.running).length) { status.textContent = t('stats.cleanup.active'); busy(true); watch(); }
   return box;
 }
 
 function renderUnavailable(root, data, app) {
   const col = data.collectors.find((c) => c.id === 'fundus') ?? null;
   const errs = arr(col?.errors).map((e) => (typeof e === 'string' ? e : e?.message ?? e?.msg ?? e?.error ?? JSON.stringify(e)));
-  root.append(pageHead({ title: 'Fundus-Kennzahlen nicht verfügbar', accent: 'nicht verfügbar',
-    lede: col ? `Der Kollektor hat in seinem letzten Lauf (${fmt.dateTime(col.at)}, ${fmt.ago(col.at)}) keine Kennzahlen aus Fundus geliefert. Die übrigen Ansichten sind davon nicht betroffen.` : 'landscape.json enthält weder Fundus-Kennzahlen noch einen Kollektor-Eintrag „fundus“ – vermutlich läuft eine ältere Kollektor-Version.' }));
+  root.append(pageHead({ title: t('stats.unavailable.title'), accent: t('stats.unavailable.accent'),
+    lede: col ? t('stats.unavailable.lede', { date: fmt.dateTime(col.at), ago: fmt.ago(col.at) }) : t('stats.unavailable.lede_none') }));
   root.append(el('div.alert.alert--error', mark('crit'), el('div',
-    el('strong', col ? (col.ok === false ? 'Kollektor „fundus“ fehlgeschlagen. ' : 'Kollektor „fundus“ ohne Ergebnis. ') : 'Keine Daten. '),
-    errs.length ? el('ul.fx-errors', errs.map((t) => el('li', t))) : el('span', col ? 'Keine Fehlermeldung übermittelt.' : 'Kein Fehlertext vorhanden.'))));
-  if (app?.service) root.append(card({ title: 'Betrieb auf dem Spark', accent: 'Betrieb', sub: 'Aus dem App-Eintrag, unabhängig von den Kennzahlen.' }, opsList({ ...app.service, repo: app.repo ?? null })));
-  else root.append(card({}, emptyNote('Ohne Fundus-Daten keine Kennzahlen. Prüfen: fundus metrics auf Hero, danach Kollektor neu anstossen (Knopf „Aktualisieren“).')));
+    el('strong', col ? (col.ok === false ? t('stats.unavailable.failed') : t('stats.unavailable.no_result')) : t('stats.unavailable.no_data')),
+    errs.length ? el('ul.fx-errors', errs.map((msg) => el('li', msg))) : el('span', col ? t('stats.unavailable.no_message') : t('stats.unavailable.no_text')))));
+  if (app?.service) root.append(card({ title: t('stats.ops.title'), accent: t('stats.section.ops'), sub: t('stats.unavailable.ops_sub') }, opsList({ ...app.service, repo: app.repo ?? null })));
+  else root.append(card({}, emptyNote(t('stats.unavailable.empty'))));
 }
 
 /* ---------------------------------------------------------------- Bausteine */
@@ -608,8 +613,10 @@ function labelOf(list, value) {
   const v = String(value ?? '');
   return v.length <= 4 ? v.toUpperCase() : v.split('-').map((w, i) => (i ? w : w.charAt(0).toUpperCase() + w.slice(1))).join(' ');
 }
-function bucketLabel(b) {
-  const s = String(b ?? '');
+/** Freshness bucket: by code since 0.3.8 (stats.series.fresh_*); older collector output only has the German bucket text. */
+function bucketLabel(h) {
+  if (h?.code && has(`stats.series.fresh_${h.code}`)) return t(`stats.series.fresh_${h.code}`);
+  const s = String(h?.bucket ?? '');
   // ältere Kollektor-Stände haben „>“ aus dem Text entfernt („ 5 Jahre“)
   return /^\s+\d/.test(s) ? `> ${s.trim()}` : s.trim();
 }
@@ -635,7 +642,7 @@ function stat(label, value, sub, state) {
 function statusLegend() { return legend(STATUS.map((s) => (s.hatch ? { hatch: true, label: s.label } : { swatch: s.swatch, label: s.label }))); }
 function heatLegend() {
   const l = el('div.legend');
-  l.append(el('span.legend__item', el('span.fx-hm__key', [0, 1, 2, 3, 4].map((i) => el(`span.fx-hm__keycell.fx-hm--${i}`))), 'wenig → viel'));
+  l.append(el('span.legend__item', el('span.fx-hm__key', [0, 1, 2, 3, 4].map((i) => el(`span.fx-hm__keycell.fx-hm--${i}`))), t('stats.legend.little_much')));
   return l;
 }
 
@@ -649,12 +656,12 @@ function hbars(container, rows, { segments, format = fmt.int, sort = false, valu
   const max = Math.max(1, ...list.map(tot));
   const wrap = el('div.fx-bars', { role: 'list' });
   for (const r of list) {
-    const t = tot(r);
+    const total = tot(r);
     const s = sub ? sub(r) : r.sub;
-    const row = el('div.fx-bar', { role: 'listitem', tabindex: '0', 'aria-label': `${r.label}: ${format(t)}${unit ? ` ${unit}` : ''}` });
+    const row = el('div.fx-bar', { role: 'listitem', tabindex: '0', 'aria-label': `${r.label}: ${format(total)}${unit ? ` ${unit}` : ''}` });
     row.append(el('span.fx-bar__label', { title: s ? `${r.label} – ${s}` : r.label }, el('span.fx-bar__name', r.label), s ? el('span.fx-bar__sub', s) : null));
     const track = el('span.fx-bar__track');
-    const fill = el('span.fx-bar__fill', { style: { width: `${(100 * t) / max}%` } });
+    const fill = el('span.fx-bar__fill', { style: { width: `${(100 * total) / max}%` } });
     for (const sg of segments) {
       const v = r.values?.[sg.key];
       if (!isNum(v) || v <= 0) continue;
@@ -662,9 +669,9 @@ function hbars(container, rows, { segments, format = fmt.int, sort = false, valu
     }
     track.append(fill);
     row.append(track);
-    const vt = valueText ? valueText(r) : format(t);
+    const vt = valueText ? valueText(r) : format(total);
     row.append(el('span.fx-bar__val', { title: vt }, vt));
-    tip.bindEl(row, () => ({ title: r.label, rows: [...(segments.length > 1 ? segments.map((sg) => [sg.label, format(r.values?.[sg.key] ?? 0)]) : []), [segments.length > 1 ? 'Gesamt' : (segments[0]?.label ?? 'Anzahl'), `${format(t)}${unit ? ` ${unit}` : ''}`], ...(tipExtra ? tipExtra(r) : (s ? [['', s]] : []))] }));
+    tip.bindEl(row, () => ({ title: r.label, rows: [...(segments.length > 1 ? segments.map((sg) => [sg.label, format(r.values?.[sg.key] ?? 0)]) : []), [segments.length > 1 ? t('stats.col.total') : (segments[0]?.label ?? t('stats.col.count')), `${format(total)}${unit ? ` ${unit}` : ''}`], ...(tipExtra ? tipExtra(r) : (s ? [['', s]] : []))] }));
     wrap.append(row);
   }
   container.append(wrap);
@@ -674,15 +681,15 @@ function hbars(container, rows, { segments, format = fmt.int, sort = false, valu
 function simpleBars(title, accent, subText, rows, colLabel, { unit } = {}) {
   const f = chartFrame({ title, accent, sub: subText });
   const data = rows.filter((r) => isNum(r.n));
-  if (data.length) hbars(f.plot, data.map((r) => ({ label: r.label, sub: r.sub, values: { n: r.n } })), { segments: [{ key: 'n', label: unit ?? 'Einträge', cls: 'fx-seg--series' }], format: fmt.int, sort: true, unit });
-  else f.plot.append(emptyNote('Keine Angaben.'));
-  f.table([{ key: 'label', label: colLabel }, { key: 'n', label: unit ?? 'Einträge', num: true, fmt: fmt.int }, ...(data.some((r) => r.sub) ? [{ key: 'sub', label: 'Hinweis', render: (r) => r.sub ?? '–' }] : [])], data);
+  if (data.length) hbars(f.plot, data.map((r) => ({ label: r.label, sub: r.sub, values: { n: r.n } })), { segments: [{ key: 'n', label: unit ?? t('stats.col.items'), cls: 'fx-seg--series' }], format: fmt.int, sort: true, unit });
+  else f.plot.append(emptyNote(t('stats.empty.no_data')));
+  f.table([{ key: 'label', label: colLabel }, { key: 'n', label: unit ?? t('stats.col.items'), num: true, fmt: fmt.int }, ...(data.some((r) => r.sub) ? [{ key: 'sub', label: t('stats.col.note'), render: (r) => r.sub ?? '–' }] : [])], data);
   return f;
 }
 /** Anteil-Zeile: Name | Spur (Anteil) | „n · x %“. */
 function shareRow(label, n, base, note, isRatio = false, flag = false) {
   const p = isRatio ? (isNum(n) ? n : null) : share(n, base);
-  const row = el('div.fx-bar.fx-bar--share', { tabindex: '0', role: 'group', 'aria-label': `${label}: ${p === null ? 'keine Daten' : fmt.pct(p * 100, 1)}` });
+  const row = el('div.fx-bar.fx-bar--share', { tabindex: '0', role: 'group', 'aria-label': `${label}: ${p === null ? t('stats.share.no_data') : fmt.pct(p * 100, 1)}` });
   const warn = flag && p !== null && p >= 0.1;
   row.append(el('span.fx-bar__label', { title: note ? `${label} – ${note}` : label }, el('span.fx-bar__name', flag ? mark(p === null ? 'unknown' : warn ? 'warn' : 'ok') : null, label), note ? el('span.fx-bar__sub', note) : null));
   const track = el('span.fx-bar__track.fx-bar__track--bg');
@@ -690,21 +697,21 @@ function shareRow(label, n, base, note, isRatio = false, flag = false) {
   else track.append(el('span.fx-bar__fill', { style: { width: `${Math.max(p > 0 ? 0.6 : 0, Math.min(100, p * 100))}%` } }, el('span.fx-bar__seg', { class: `fx-bar__seg ${warn ? 'fx-seg--warn' : 'fx-seg--series'}`, style: { flexGrow: '1' } })));
   row.append(track);
   const pctText = (v) => (v > 0 && v < 0.001 ? '< 0.1 %' : fmt.pct(v * 100, v < 0.1 ? 1 : 0));
-  const vt = p === null ? 'keine Daten' : isRatio ? fmt.pct(p * 100) : `${fmt.int(n)} · ${pctText(p)}`;
+  const vt = p === null ? t('stats.share.no_data') : isRatio ? fmt.pct(p * 100) : `${fmt.int(n)} · ${pctText(p)}`;
   row.append(el('span.fx-bar__val', { title: vt }, vt));
-  tip.bindEl(row, () => ({ title: label, rows: [['Anteil', p === null ? 'keine Daten' : fmt.pct(p * 100, 1)], ...(isRatio ? [] : [['Anzahl', fmt.int(n)], ['Grundmenge', fmt.int(base)]])], note }));
+  tip.bindEl(row, () => ({ title: label, rows: [[t('stats.share.share'), p === null ? t('stats.share.no_data') : fmt.pct(p * 100, 1)], ...(isRatio ? [] : [[t('stats.col.count'), fmt.int(n)], [t('stats.share.base'), fmt.int(base)]])], note }));
   return row;
 }
 /** Sichtbarkeit: zwei Segmente (öffentlich / intern) mit Worten neben dem Balken. */
 function visibilityBar(vis) {
   const pub = vis.public ?? 0, int = vis.internal ?? 0, all = pub + int || 1;
   const w = el('div.fx-vis');
-  w.append(el('div.fx-vis__head', el('span.label', 'Sichtbarkeit'), el('span.small.muted', `${fmt.int(pub)} öffentlich · ${fmt.int(int)} intern (${fmt.pct((100 * int) / all, 1)})`)));
-  const bar = el('div.sharebar.fx-vis__bar', { role: 'img', 'aria-label': `öffentlich ${fmt.int(pub)}, intern ${fmt.int(int)}` });
-  bar.append(el('div.sharebar__seg', { style: { width: `${(100 * pub) / all}%`, background: 'var(--chart-series)' }, title: `öffentlich: ${fmt.int(pub)}` }));
-  bar.append(el('div.sharebar__seg', { style: { width: `${(100 * int) / all}%`, background: 'var(--chart-series-2)' }, title: `intern: ${fmt.int(int)}` }));
+  w.append(el('div.fx-vis__head', el('span.label', t('stats.visibility.label')), el('span.small.muted', t('stats.visibility.summary', { pub: fmt.int(pub), internal: fmt.int(int), pct: fmt.pct((100 * int) / all, 1) }))));
+  const bar = el('div.sharebar.fx-vis__bar', { role: 'img', 'aria-label': t('stats.visibility.aria', { pub: fmt.int(pub), internal: fmt.int(int) }) });
+  bar.append(el('div.sharebar__seg', { style: { width: `${(100 * pub) / all}%`, background: 'var(--chart-series)' }, title: t('stats.visibility.public_n', { n: fmt.int(pub) }) }));
+  bar.append(el('div.sharebar__seg', { style: { width: `${(100 * int) / all}%`, background: 'var(--chart-series-2)' }, title: t('stats.visibility.internal_n', { n: fmt.int(int) }) }));
   w.append(bar);
-  w.append(legend([{ swatch: 'var(--chart-series)', label: 'öffentlich (in Ausgaben zitierbar)' }, { swatch: 'var(--chart-series-2)', label: 'intern' }]));
+  w.append(legend([{ swatch: 'var(--chart-series)', label: t('stats.visibility.public_note') }, { swatch: 'var(--chart-series-2)', label: t('common.visibility.internal') }]));
   return w;
 }
 
@@ -725,7 +732,7 @@ function heatTable(container, { rows, cols, values, corner, vertical = true, min
     cols.forEach((c, j) => {
       const v = values[i]?.[j];
       const td = el('td.fx-hm__cell', { class: `fx-hm__cell fx-hm--${level(v)}`, tabindex: '0', 'aria-label': `${r.label ?? r.value} × ${c.label ?? c.value}: ${fmt.int(v ?? 0)}` }, isNum(v) && v > 0 ? fmt.int(v) : '');
-      tip.bindEl(td, () => ({ title: `${r.label ?? r.value} × ${c.label ?? c.value}`, rows: [['Einträge', fmt.int(v ?? 0)]] }));
+      tip.bindEl(td, () => ({ title: `${r.label ?? r.value} × ${c.label ?? c.value}`, rows: [[t('stats.col.items'), fmt.int(v ?? 0)]] }));
       tr.append(td);
     });
     tb.append(tr);
@@ -740,7 +747,7 @@ function colFrame(title, accent, subText, rows, xTitle, yTitle, legendEl) {
   if (rows.length && rows.some((r) => isNum(r.value))) {
     const cats = rows.map((r) => r.label);
     stackedColumns(f.plot, { cats, rows: new Map(rows.map((r) => [r.label, { v: r.value }])), segments: [{ key: 'v', label: yTitle, cls: 'fx-col' }], clsFor: (c) => rows.find((r) => r.label === c)?.cls, wrapLabels: true, height: 168, tipTitle: (c) => `${xTitle}: ${c}` });
-  } else f.plot.append(emptyNote('Keine Angaben.'));
+  } else f.plot.append(emptyNote(t('stats.empty.no_data')));
   f.table([{ key: 'label', label: xTitle }, { key: 'value', label: yTitle, num: true, fmt: fmt.int }], rows);
   return f;
 }
@@ -762,15 +769,15 @@ function xLabels(g, cats, x, band, { label = String, show = () => true, wrap = f
     const isLast = i === cats.length - 1;
     if (!wrap && !show(c, i) && !isLast) return;
     const cx = x(c) + band / 2;
-    const t = g.append('text').attr('class', 'fx-axis-label').attr('x', cx).attr('y', y).attr('text-anchor', 'middle').text(label(c));
-    if (wrap) { wrapText(t.node(), Math.max(10, band - 2), { maxLines: 2, lineHeight: 1.15 }); return; }
-    const w = measure(t.node());
+    const tx = g.append('text').attr('class', 'fx-axis-label').attr('x', cx).attr('y', y).attr('text-anchor', 'middle').text(label(c));
+    if (wrap) { wrapText(tx.node(), Math.max(10, band - 2), { maxLines: 2, lineHeight: 1.15 }); return; }
+    const w = measure(tx.node());
     let x0 = cx - w / 2, x1 = cx + w / 2;
-    if (x1 > W) { t.attr('text-anchor', 'end').attr('x', W - 1); x0 = W - 1 - w; x1 = W - 1; }
-    if (x0 < minX) { if (isLast) { t.remove(); return; } t.attr('text-anchor', 'start').attr('x', minX); x0 = minX; x1 = minX + w; }
+    if (x1 > W) { tx.attr('text-anchor', 'end').attr('x', W - 1); x0 = W - 1 - w; x1 = W - 1; }
+    if (x0 < minX) { if (isLast) { tx.remove(); return; } tx.attr('text-anchor', 'start').attr('x', minX); x0 = minX; x1 = minX + w; }
     if (isLast) { while (placed.length && placed[placed.length - 1].x1 + 6 > x0) placed.pop().node.remove(); }
-    else if (placed.length && placed[placed.length - 1].x1 + 6 > x0) { t.remove(); return; }
-    placed.push({ node: t.node(), x0, x1 });
+    else if (placed.length && placed[placed.length - 1].x1 + 6 > x0) { tx.remove(); return; }
+    placed.push({ node: tx.node(), x0, x1 });
   });
 }
 
@@ -788,7 +795,7 @@ function stackedColumns(container, { cats, rows, segments, height = 210, tickEve
     const m = { top: shadeBefore ? 22 : 10, right: 6, bottom: wrapLabels ? 36 : 24, left: Math.ceil(yTickW) };
     const H = height;
     y.range([H - m.bottom, m.top]);
-    const svg = svgPx(container, W, H, `Säulen, ${cats.length} Kategorien`);
+    const svg = svgPx(container, W, H, t('stats.chart.columns_aria', { n: cats.length }));
     const x = d3.scaleBand().domain(cats).range([m.left, W - m.right]).paddingInner(cats.length > 20 ? 0.18 : 0.22).paddingOuter(0.08);
     const band = x.bandwidth();
     if (shadeBefore && cats.includes(shadeBefore)) {
@@ -807,8 +814,8 @@ function stackedColumns(container, { cats, rows, segments, height = 210, tickEve
     const g = svg.append('g');
     for (const c of cats) {
       let acc = 0;
-      const t = total(c);
-      const col = g.append('g').attr('class', 'fx-colg').attr('tabindex', 0).attr('role', 'img').attr('aria-label', `${tipTitle(c)}: ${fmt.int(t)}`);
+      const ct = total(c);
+      const col = g.append('g').attr('class', 'fx-colg').attr('tabindex', 0).attr('role', 'img').attr('aria-label', `${tipTitle(c)}: ${fmt.int(ct)}`);
       col.append('rect').attr('class', 'hit').attr('x', x(c) - (x.step() - band) / 2).attr('width', x.step()).attr('y', m.top).attr('height', H - m.bottom - m.top);
       const segs = segments.filter((s) => isNum(rows.get(c)?.[s.key]) && rows.get(c)[s.key] > 0);
       segs.forEach((s, si) => {
@@ -820,7 +827,7 @@ function stackedColumns(container, { cats, rows, segments, height = 210, tickEve
         if (h > 0) col.append('path').attr('class', `fx-colseg ${clsFor?.(c) ?? s.cls}`).attr('d', top ? colPath(x(c), y1, band, h) : `M${x(c)} ${y1}h${band}v${h}h${-band}z`);
         acc += v;
       });
-      tip.bind(col, () => ({ title: tipTitle(c), rows: [...(segments.length > 1 ? segments.map((s) => [s.label, fmt.int(rows.get(c)?.[s.key] ?? 0)]) : []), [segments.length > 1 ? 'Gesamt' : segments[0].label, fmt.int(t)]] }));
+      tip.bind(col, () => ({ title: tipTitle(c), rows: [...(segments.length > 1 ? segments.map((s) => [s.label, fmt.int(rows.get(c)?.[s.key] ?? 0)]) : []), [segments.length > 1 ? t('stats.col.total') : segments[0].label, fmt.int(ct)]] }));
     }
     // selektive Direktbeschriftung: nur der Höchstwert
     const top = cats.reduce((b, c) => (total(c) > total(b) ? c : b), cats[0]);
@@ -846,7 +853,7 @@ function panelColumns(parent, { cats, panels, catLabel = String, tickEvery = 5, 
   return responsive(container, (W) => {
     const left = 4, right = 4, titleH = 20, gapY = 12, axisH = 20;
     const H = panels.length * (titleH + panelH + gapY) - gapY + axisH;
-    const svg = svgPx(container, W, H, `${panels.length} Kleinvielfache`);
+    const svg = svgPx(container, W, H, t('stats.chart.panels_aria', { n: panels.length }));
     const x = d3.scaleBand().domain(cats).range([left, W - right]).paddingInner(cats.length > 40 ? 0.12 : 0.2);
     const band = x.bandwidth();
     panels.forEach((p, i) => {
@@ -855,11 +862,11 @@ function panelColumns(parent, { cats, panels, catLabel = String, tickEvery = 5, 
       const vals = cats.map((c) => p.values.get(c) ?? 0);
       const maxV = Math.max(0, ...vals);
       const tot = sum(vals);
-      const t = g.append('text').attr('class', 'chart-label').attr('x', left).attr('y', 13).text(p.title);
-      const note = g.append('text').attr('class', 'chart-note').attr('x', W - right).attr('y', 13).attr('text-anchor', 'end').text(maxV > 0 ? `Σ ${fmt.int(tot)} · max. ${fmt.int(maxV)}` : 'keine');
+      const ttl = g.append('text').attr('class', 'chart-label').attr('x', left).attr('y', 13).text(p.title);
+      const note = g.append('text').attr('class', 'chart-note').attr('x', W - right).attr('y', 13).attr('text-anchor', 'end').text(maxV > 0 ? t('stats.chart.panel_note', { sum: fmt.int(tot), max: fmt.int(maxV) }) : t('stats.chart.none'));
       const nw = measure(note.node());
-      fitOne(t.node(), Math.max(40, W - left - right - nw - 12));
-      if (measure(t.node()) + nw + 12 > W - left - right) fitOne(note.node(), Math.max(0, W - left - right - measure(t.node()) - 12));
+      fitOne(ttl.node(), Math.max(40, W - left - right - nw - 12));
+      if (measure(ttl.node()) + nw + 12 > W - left - right) fitOne(note.node(), Math.max(0, W - left - right - measure(ttl.node()) - 12));
       const y = d3.scaleLinear().domain([0, Math.max(1, maxV)]).range([titleH + panelH, titleH + 4]);
       g.append('line').attr('class', 'fx-baseline').attr('x1', left).attr('x2', W - right).attr('y1', titleH + panelH + 0.5).attr('y2', titleH + panelH + 0.5);
       if (marker !== null && cats.includes(marker)) {
@@ -887,6 +894,6 @@ function panelColumns(parent, { cats, panels, catLabel = String, tickEvery = 5, 
 let measureCanvas;
 function measureText(s, size = 12) {
   measureCanvas ??= document.createElement('canvas').getContext('2d');
-  measureCanvas.font = `${size}px ${getComputedStyle(document.documentElement).getPropertyValue('--sans') || 'Inter, sans-serif'}`;
+  measureCanvas.font = `${size}px ${getComputedStyle(document.documentElement).getPropertyValue('--sans') || 'Inter, sans-serif'}`;   // i18n-ignore: data (CSS font stack)
   return measureCanvas.measureText(String(s)).width;
 }

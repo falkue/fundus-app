@@ -26,7 +26,9 @@ import json
 from datetime import datetime, timedelta
 
 from fundus import exhibits as ex
+from fundus import i18n
 from fundus import locks
+from fundus.i18n import UserError, UserLookupError
 from fundus.store import Store
 
 TRASH = ex.TRASH_PROJECT
@@ -60,7 +62,7 @@ def _free_slug(store: Store, table: str, scope_col: str, scope, slug: str) -> st
     return cand
 
 
-def _guard(store: Store, eids: list[int], what: str) -> None:
+def _guard(store: Store, eids: list[int], what) -> None:
     for eid in eids:
         locks.guard_exhibit(store, eid, what)
         locks.guard_review(store, eid, what)
@@ -131,10 +133,10 @@ def trash_slides(store: Store, refs, actor: str = "cli") -> dict:
     with store.batch(actor):
         rows = [ex._resolve(store, r, include_internal=True) for r in refs]
         if any(r["project"] == TRASH for r in rows):
-            raise ValueError("already in the trash")
-        _guard(store, [r["id"] for r in rows], "deleting")
+            raise UserError("trash.already_trashed")
+        _guard(store, [r["id"] for r in rows], i18n.lazy("locks.what.deleting"))
         for r in rows:
-            locks.guard_set(store, r["set_id"], "deleting a slide of it")
+            locks.guard_set(store, r["set_id"], i18n.lazy("locks.what.deleting_slide_of_it"))
         tset = _trash_set(store)
         for r in rows:
             eid = r["id"]
@@ -152,9 +154,9 @@ def trash_slides(store: Store, refs, actor: str = "cli") -> dict:
 
 def _trash_set_row(store: Store, s, actor: str) -> tuple[list[int], dict, dict]:
     """Move one set with its slides into the trash (inside a batch). Returns (exhibit ids, origin, removed rows)."""
-    locks.guard_set(store, s["id"], "deleting")
+    locks.guard_set(store, s["id"], i18n.lazy("locks.what.deleting"))
     eids = [r[0] for r in store.db.execute("SELECT id FROM exhibit WHERE set_id = ?", (s["id"],))]
-    _guard(store, eids, "deleting")
+    _guard(store, eids, i18n.lazy("locks.what.deleting"))
     removed = _take_out(store, eids)
     seqs = _rows(store, "SELECT * FROM exhibit_sequence WHERE set_id = ?", (s["id"],))
     if seqs:                       # decks of this set go with it (their items were taken out above)
@@ -171,7 +173,7 @@ def trash_set(store: Store, ref, project: str | None = None, actor: str = "cli")
     with store.batch(actor):
         s = ex.resolve_set(store, ref, project)
         if s["project"] == TRASH:
-            raise ValueError("already in the trash")
+            raise UserError("trash.already_trashed")
         eids, origin, removed = _trash_set_row(store, s, actor)
         tid = _record(store, "set", s["title"] or s["slug"], s["project"], f"{s['project']}/{s['slug']}", eids,
                       {"sets": [origin]}, removed, actor)
@@ -183,11 +185,11 @@ def trash_project(store: Store, project: str, actor: str = "cli") -> dict:
     """All slide sets, slides and decks of a project into the trash (its evidence – data points, documents – stays)."""
     p = ex._slug(project)
     if p == TRASH:
-        raise ValueError("that is the trash")
+        raise UserError("trash.is_trash")
     with store.batch(actor):
         sets = store.db.execute("SELECT * FROM exhibit_set WHERE project = ?", (p,)).fetchall()
         if not sets and not store.db.execute("SELECT 1 FROM exhibit WHERE project = ?", (p,)).fetchone():
-            raise LookupError(f"project '{p}' has no slides")
+            raise UserLookupError("trash.project_no_slides", p=p)
         eids, origins, removed = [], [], {}
         for s in sets:
             e, o, r = _trash_set_row(store, s, actor)
@@ -218,16 +220,16 @@ def trash(store: Store, target: str, refs, project: str | None = None, actor: st
         return {"trashed": [trash_set(store, r, project, actor) for r in refs]}
     if target == "project":
         return {"trashed": [trash_project(store, r, actor) for r in refs]}
-    raise ValueError("target: slide | set | project")
+    raise UserError("trash.bad_target")
 
 
 # ------------------------------------------------------------------ restore
 def _row(store: Store, tid) -> dict:
     r = store.db.execute("SELECT * FROM trash WHERE id = ?", (int(tid),)).fetchone()
     if r is None:
-        raise LookupError(f"no trash entry {tid}")
+        raise UserLookupError("trash.no_entry", tid=tid)
     if r["state"] != "trashed":
-        raise ValueError(f"trash entry {tid} was already {r['state']}")
+        raise UserError("trash.entry_done", tid=tid, state=r['state'])
     return dict(r)
 
 
@@ -471,16 +473,16 @@ def move_slides(store: Store, refs, to_set, project: str | None = None, actor: s
     with store.batch(actor):
         target = ex.resolve_set(store, to_set, project)
         if target["project"] == TRASH:
-            raise ValueError("use trash to delete")
-        locks.guard_set(store, target["id"], "moving slides into it")
+            raise UserError("trash.use_trash")
+        locks.guard_set(store, target["id"], i18n.lazy("locks.what.moving_slides_in"))
         rows = [ex._resolve(store, r, include_internal=True) for r in refs]
         for r in rows:
             if r["project"] == TRASH:
-                raise ValueError(f"{r['slug']} is in the trash – restore it first")
+                raise UserError("trash.restore_first", slug=r['slug'])
             if r["set_id"] == target["id"]:
                 continue
-            _guard(store, [r["id"]], "moving")
-            locks.guard_set(store, r["set_id"], "moving a slide out of it")
+            _guard(store, [r["id"]], i18n.lazy("locks.what.moving"))
+            locks.guard_set(store, r["set_id"], i18n.lazy("locks.what.moving_slide_out"))
             slug = _free_slug(store, "exhibit", "set_id", target["id"], r["slug"])
             store.db.execute("INSERT OR REPLACE INTO exhibit_alias(project, set_id, slug, exhibit_id, reason) VALUES (?,?,?,?, 'moved')",
                              (r["project"], r["set_id"], r["slug"], r["id"]))
@@ -495,9 +497,9 @@ def move_slides(store: Store, refs, to_set, project: str | None = None, actor: s
 
 
 def _move_set_row(store: Store, s, to_project: str, actor: str) -> str:
-    locks.guard_set(store, s["id"], "moving")
+    locks.guard_set(store, s["id"], i18n.lazy("locks.what.moving"))
     eids = [r[0] for r in store.db.execute("SELECT id FROM exhibit WHERE set_id = ?", (s["id"],))]
-    _guard(store, eids, "moving")
+    _guard(store, eids, i18n.lazy("locks.what.moving"))
     slug = _free_slug(store, "exhibit_set", "project", to_project, s["slug"])
     default = 1 if s["is_default"] and not store.db.execute("SELECT 1 FROM exhibit_set WHERE project = ? AND is_default = 1",
                                                             (to_project,)).fetchone() else 0
@@ -519,7 +521,7 @@ def _move_set_row(store: Store, s, to_project: str, actor: str) -> str:
 def move_set(store: Store, ref, to_project: str, project: str | None = None, actor: str = "cli") -> dict:
     to_project = ex._slug(to_project)
     if to_project == TRASH:
-        raise ValueError("use trash to delete")
+        raise UserError("trash.use_trash")
     with store.batch(actor):
         s = ex.resolve_set(store, ref, project)
         if s["project"] == to_project:
@@ -533,17 +535,17 @@ def move_project(store: Store, project: str, to_project: str, actor: str = "cli"
     folders of the main set map there, so new renders land there too)."""
     p, to = ex._slug(project), ex._slug(to_project)
     if p == to or TRASH in (p, to):
-        raise ValueError("choose another project")
+        raise UserError("trash.other_project")
     moved = []
     with store.batch(actor):
         sets = store.db.execute("SELECT * FROM exhibit_set WHERE project = ?", (p,)).fetchall()
         if not sets:
-            raise LookupError(f"project '{p}' has no slide sets")
+            raise UserLookupError("trash.project_no_sets", p=p)
         target_main = store.db.execute("SELECT id FROM exhibit_set WHERE project = ? AND is_default = 1", (to,)).fetchone()
         for s in sets:
             if s["is_default"] and target_main:
-                locks.guard_set(store, s["id"], "moving")
-                locks.guard_set(store, target_main[0], "moving slides into it")
+                locks.guard_set(store, s["id"], i18n.lazy("locks.what.moving"))
+                locks.guard_set(store, target_main[0], i18n.lazy("locks.what.moving_slides_in"))
                 eids = [r[0] for r in store.db.execute("SELECT id FROM exhibit WHERE set_id = ?", (s["id"],))]
                 if eids:
                     _move_slides_in_batch(store, eids, target_main[0])
@@ -573,7 +575,7 @@ def _move_slides_in_batch(store: Store, eids: list[int], target_set: int) -> Non
     t = store.db.execute("SELECT * FROM exhibit_set WHERE id = ?", (target_set,)).fetchone()
     for eid in eids:
         r = ex._resolve(store, eid, include_internal=True)
-        _guard(store, [eid], "moving")
+        _guard(store, [eid], i18n.lazy("locks.what.moving"))
         slug = _free_slug(store, "exhibit", "set_id", target_set, r["slug"])
         store.db.execute("INSERT OR REPLACE INTO exhibit_alias(project, set_id, slug, exhibit_id, reason) VALUES (?,?,?,?, 'moved')",
                          (r["project"], r["set_id"], r["slug"], eid))
@@ -590,7 +592,7 @@ def move(store: Store, target: str, refs, to: str, project: str | None = None, a
         return {"moved": [move_set(store, r, to, project, actor) for r in refs]}
     if target == "project":
         return {"moved": [move_project(store, r, to, actor) for r in refs]}
-    raise ValueError("target: slide | set | project")
+    raise UserError("trash.bad_target")
 
 
 # ------------------------------------------------------------------ registration (exhibits.register asks these)

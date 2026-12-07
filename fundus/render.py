@@ -33,12 +33,28 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from fundus import config
+from fundus import i18n
+from fundus.i18n import UserError
 
 MODES = {"slide": ((1920, 1080), 2), "linkedin": ((1080, 1350), 2), "linkedin-square": ((1080, 1080), 2),
          "linkedin-landscape": ((1200, 627), 2)}
 VIRTUAL_TIME_MS = 3000
-INSTALL_HINT = ("no headless Chromium for Playwright – pip install -e '.[render]' && "
-                "python -m playwright install chromium-headless-shell")
+
+
+class CodedRuntimeError(i18n.CodedError, RuntimeError):
+    """A RuntimeError with a message code (fundus.i18n): CLI output stays in the language it was written in."""
+
+    def __init__(self, code: str, **vars):
+        self._init_coded(code, vars)
+        RuntimeError.__init__(self, self.text())
+
+
+class CodedFileNotFoundError(i18n.CodedError, FileNotFoundError):
+    """A FileNotFoundError with a message code (fundus.i18n)."""
+
+    def __init__(self, code: str, **vars):
+        self._init_coded(code, vars)
+        FileNotFoundError.__init__(self, self.text())
 
 
 @dataclass
@@ -66,7 +82,7 @@ def _playwright():
     try:
         from playwright.sync_api import sync_playwright
     except ImportError as e:      # the optional extra is missing
-        raise RuntimeError(INSTALL_HINT) from e
+        raise CodedRuntimeError("render.no_chromium") from e
     return sync_playwright
 
 
@@ -86,7 +102,7 @@ def launch(pw, viewport: tuple = (1920, 1080), scale: float = 2):
             return pw.chromium.launch(headless=True, args=args, **kw)
         except Exception as e:     # browser not installed – try the next
             errors.append(f"{kw or 'bundled'}: {str(e).splitlines()[0][:120]}")
-    raise RuntimeError(INSTALL_HINT + " (" + "; ".join(errors) + ")")
+    raise CodedRuntimeError("render.no_chromium_tried", errors="; ".join(errors))
 
 
 def chromium_executable() -> str | None:
@@ -333,7 +349,7 @@ def _mode(mode: str | int | None) -> tuple[str, tuple, float]:
         return mode, vp, scale
     if mode.isdigit():
         return "poster", (int(mode), 4000), 1
-    raise ValueError(f"unknown mode {mode!r}: slide, linkedin, linkedin-square, linkedin-landscape or a width in px")
+    raise UserError("render.unknown_mode", mode=repr(mode))
 
 
 def render_many(pairs: list[tuple], mode: str | int | None = "slide", scale: float | None = None, register_: bool = True,
@@ -351,7 +367,7 @@ def render_many(pairs: list[tuple], mode: str | int | None = "slide", scale: flo
             for html, png in pairs:
                 html = Path(html)
                 if not html.is_file():
-                    raise FileNotFoundError(f"HTML not found: {html}")
+                    raise CodedFileNotFoundError("render.html_not_found", html=html)
                 png = Path(png) if png else html.with_suffix(".png")
                 dom = _shoot(browser, html, png, viewport)
                 if kind == "poster":
@@ -417,12 +433,12 @@ def pairs_from_args(args: list[str]) -> list[tuple]:
     for a in args:
         if a.lower().endswith(".png"):
             if not pairs or pairs[-1][1] is not None:
-                raise ValueError(f"{a}: a PNG must follow its HTML")
+                raise UserError("render.png_after_html", a=a)
             pairs[-1] = (pairs[-1][0], a)
         else:
             pairs.append((a, None))
     if not pairs:
-        raise ValueError("give at least one HTML file")
+        raise UserError("render.no_html")
     return pairs
 
 

@@ -17,6 +17,8 @@ import sqlite3
 from datetime import datetime
 from pathlib import Path
 
+from fundus.i18n import UserError
+
 # (table, column) holding exactly one absolute path
 PATH_COLUMNS = (
     ("exhibit_version", "png_path"), ("exhibit_version", "html_path"), ("exhibit_version", "script_path"),
@@ -98,12 +100,12 @@ def rewrite(db_path, old: str, new: str, dry_run: bool = False, actor: str = "cl
     """Rewrite the path prefix old -> new everywhere (see module doc). Returns counts per 'table.column'."""
     old, new = _norm(old), _norm(new)
     if old == new:
-        raise ValueError("--from and --to are the same path")
+        raise UserError("relocate.same_path")
     from fundus.layout import projects_root
     if old in ("/", str(Path.home()), os.path.normpath(str(projects_root()))) or old.count("/") < 3:
-        raise ValueError(f"refusing to rewrite such a short prefix: {old}")
+        raise UserError("relocate.prefix_too_short", old=old)
     if new.startswith(old + "/"):
-        raise ValueError(f"{new} lies inside {old}: the rewrite would not be idempotent")
+        raise UserError("relocate.not_idempotent", new=new, old=old)
     db_path = Path(db_path)
     if dry_run:
         db = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)

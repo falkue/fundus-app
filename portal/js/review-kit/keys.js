@@ -10,6 +10,7 @@
  *   except: keine Funktion nötig – Ausnahme-Callback (e) => bool, optional
  *   Rückgabe: die Abmeldefunktion
  */
+// i18n: done
 
 /**
  * Reine Entscheidung (ohne DOM-Bindung, testbar): welcher Eintrag der Tabelle passt auf das Tastenereignis?

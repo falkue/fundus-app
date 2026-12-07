@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 
+from .i18n import UserError, UserLookupError
 from .store import Store, slug as _slug
 
 TITLE_MAX = 120
@@ -33,10 +34,10 @@ def set_title(store: Store, project: str, title: str | None, actor: str = "cli")
     """Give a project its own name; empty/None removes it (the slug is shown again). The slug never changes."""
     p = _slug(project or "")
     if not p or p not in known(store):
-        raise LookupError(f"unknown project '{project}'")
+        raise UserLookupError("projects.unknown_project", project=project)
     new = " ".join((title or "").split()) or None
     if new and len(new) > TITLE_MAX:
-        raise ValueError(f"title longer than {TITLE_MAX} characters")
+        raise UserError("projects.title_too_long", max=TITLE_MAX)
     old = titles(store).get(p)
     if new == old:
         return {"project": p, "title": old, "changed": False}
@@ -62,7 +63,7 @@ def get_sort(store: Store) -> str:
 
 def set_sort(store: Store, sort: str, actor: str = "cli") -> dict:
     if sort not in SORTS:
-        raise ValueError(f"sort must be one of {', '.join(SORTS)}")
+        raise UserError("projects.bad_sort", items=', '.join(SORTS))
     old = get_sort(store)
     with store.batch(actor):
         store.db.execute("INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)", (SORT_KEY, sort))
@@ -87,7 +88,7 @@ def get_pins(store: Store) -> list[str]:
 
 def set_pins(store: Store, pins: list, actor: str = "cli") -> dict:
     if not isinstance(pins, list) or not all(isinstance(x, str) for x in pins):
-        raise ValueError("project_pins: list of project ids")
+        raise UserError("projects.pins_list")
     known_ = set(known(store))
     clean = list(dict.fromkeys(p for p in pins if p in known_))[:MAX_PINS]
     old = get_pins(store)
@@ -115,13 +116,13 @@ def get_set_favorites(store: Store) -> list[int]:
 
 def set_set_favorites(store: Store, ids: list, actor: str = "cli") -> dict:
     if not isinstance(ids, list):
-        raise ValueError("set_favorites: list of slide set ids")
+        raise UserError("projects.favorites_list")
     want = []
     for x in ids:
         try:
             want.append(int(x))
         except (TypeError, ValueError):
-            raise ValueError(f"set_favorites: '{x}' is not a slide set id") from None
+            raise UserError("projects.not_a_set_id", x=x) from None
     known_ = {row[0] for row in store.db.execute("SELECT id FROM exhibit_set")}
     clean = list(dict.fromkeys(i for i in want if i in known_))[:50]
     old = get_set_favorites(store)

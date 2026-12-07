@@ -38,6 +38,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 from fundus import llm as _llmcfg
+from fundus.i18n import UserError, UserLookupError
 from fundus.store import ITEM_KINDS, Store
 
 KINDS = ("organisation", "person", "product")
@@ -514,11 +515,11 @@ def merge(store: Store, src: int, dst: int, actor: str | None = None, reason: st
     """Fold entity `src` into `dst`: aliases, links and children move, empty fields are filled, src is deleted.
     The changelog row ('entity', dst, 'merge') keeps everything needed for `unmerge`."""
     if src == dst:
-        raise ValueError("cannot merge an entity into itself")
+        raise UserError("entities.merge_self")
     s = store.db.execute("SELECT * FROM entity WHERE id = ?", (src,)).fetchone()
     d = store.db.execute("SELECT * FROM entity WHERE id = ?", (dst,)).fetchone()
     if s is None or d is None:
-        raise LookupError(f"entity {src if s is None else dst} not found")
+        raise UserLookupError("entities.not_found", id=src if s is None else dst)
     db = store.db
     have = {r[0] for r in db.execute("SELECT alias_norm FROM entity_alias WHERE entity_id = ?", (dst,))}
     aliases = [dict(r) for r in db.execute("SELECT alias, alias_norm, lang, source FROM entity_alias WHERE entity_id = ?", (src,))]
@@ -553,11 +554,11 @@ def unmerge(store: Store, changelog_id: int) -> dict:
     had brought along are removed from the target again; the items of both entities are relinked."""
     r = store.db.execute("SELECT item_kind, action, detail FROM changelog WHERE id = ?", (changelog_id,)).fetchone()
     if r is None or r[0] != "entity" or r[1] != "merge":
-        raise LookupError(f"changelog #{changelog_id} is not an entity merge")
+        raise UserLookupError("entities.not_a_merge", id=changelog_id)
     d = json.loads(r[2])
     s, dst = d["src"], d["into"]
     if store.db.execute("SELECT 1 FROM entity WHERE id = ?", (s["id"],)).fetchone():
-        raise ValueError(f"entity {s['id']} exists again – already undone?")
+        raise UserError("entities.exists_again", id=s['id'])
     db = store.db
     db.execute("INSERT INTO entity(id, kind, name, description, country, parent_id, enriched_at, created_at) "
                "VALUES (?,?,?,?,?,?,?,?)", (s["id"], s["kind"], s["name"], s["description"], s["country"],
@@ -747,7 +748,7 @@ class OllamaChat:
             return
         loaded = embed.OllamaEmbedder(url=self.url).loaded_models()
         if not embed.capacity_ok(loaded, self.model):
-            raise embed.EmbedUnavailable(f"ollama busy: {', '.join(loaded)} loaded; not loading {self.model} (FUNDUS_MAX_MODELS={embed.MAX_LOADED_MODELS})")
+            raise embed.EmbedUnavailableUserError("embed.ollama_busy", loaded=', '.join(loaded), model=self.model, max=embed.MAX_LOADED_MODELS)
 
     def complete(self, system: str, user: str, schema: dict | None = None) -> dict:
         """JSON answer (with `schema`: constrained to that JSON schema). A runaway answer stops at max_tokens (then it is
@@ -766,7 +767,7 @@ class OllamaChat:
         with urllib.request.urlopen(req, timeout=self.timeout) as r:
             data = json.loads(r.read())
         if data.get("done_reason") == "length":
-            raise ValueError(f"answer longer than {self.max_tokens} tokens (model looping) – cut off")
+            raise UserError("entities.answer_too_long", max_tokens=self.max_tokens)
         return json.loads(data["message"]["content"])
 
 

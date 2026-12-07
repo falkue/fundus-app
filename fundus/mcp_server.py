@@ -33,11 +33,13 @@ from urllib.parse import urlsplit
 import fundus.log
 from fundus import exhibits as ex
 from fundus import forecasts as fc
+from fundus import i18n
 from fundus import modules
 from fundus import projects
 from fundus import query as q
 from fundus import reviews as rv
 from fundus import store as store_mod
+from fundus.i18n import UserError, UserLookupError, UserPermissionError
 from fundus.store import DEFAULT_DB, ITEM_KINDS, Store, slug
 
 # `python -m fundus.mcp_server` runs this file as __main__; give it its package name as well, so the module files
@@ -196,14 +198,13 @@ def _check_tags(st: Store, tags: dict | None, need_industry_topic=True) -> dict:
             for k, v in (tags or {}).items()}
     for facet in tags:
         if facet not in ("industry", "topic", "region"):
-            raise ValueError(f"unknown tag facet '{facet}' (industry, topic, region; project via 'project')")
+            raise UserError("mcp.unknown_tag_facet", facet=facet)
     if need_industry_topic and (not tags.get("industry") or not tags.get("topic")):
-        raise ValueError("tags need at least one 'industry' and one 'topic' slug (see fundus_vocab; "
-                         "use industry 'cross-industry' + topic 'ai' for AI in general)")
+        raise UserError("mcp.tags_need_industry_topic")
     known = st.vocab_values()
     unknown = [f"{f}:{v}" for f, vs in tags.items() for v in vs if (f, v) not in known]
     if unknown:
-        raise ValueError(f"unknown vocabulary {unknown} – pick from fundus_vocab or register with fundus_add_vocab")
+        raise UserError("mcp.unknown_vocabulary", unknown=unknown)
     return tags
 
 
@@ -221,11 +222,10 @@ def _document(st: Store, doc: dict) -> int:
         elif url:
             title = urlsplit(url if "://" in url else "https://" + url).netloc.removeprefix("www.")
         else:
-            raise ValueError("document needs a title, a publisher or a url")
+            raise UserError("mcp.document_needs_title")
     unknown = set(doc) - DOC_FIELDS
     if unknown:
-        raise ValueError(f"unknown document fields {sorted(unknown)}; allowed: title, url, publisher, "
-                         f"publisher_type, {', '.join(sorted(DOC_FIELDS))}")
+        raise UserError("mcp.unknown_document_fields", unknown=sorted(unknown), items=', '.join(sorted(DOC_FIELDS)))
     if "is_vendor" in doc:
         doc["is_vendor"] = 1 if doc["is_vendor"] else 0
     if doc.get("doi") and not doc.get("journal"):
@@ -311,11 +311,11 @@ def _series(st: Store, s: dict, tags: dict | None = None) -> tuple[str, str | No
     s = dict(s)
     sid, name = s.pop("id", None), s.pop("name", None)
     if not sid or not name:
-        raise ValueError("series needs 'id' (slug) and 'name' (metric definition in words)")
+        raise UserError("mcp.series_needs_id_name")
     publisher = s.pop("publisher", None)
     unknown = set(s) - SERIES_FIELDS
     if unknown:
-        raise ValueError(f"unknown series fields {sorted(unknown)}; allowed: id, name, publisher, {', '.join(sorted(SERIES_FIELDS))}")
+        raise UserError("mcp.unknown_series_fields", unknown=sorted(unknown), items=', '.join(sorted(SERIES_FIELDS)))
     conflict = _series_conflict(st, slug(sid, 120), name, s.get("unit"), publisher)
     sid = st.series(sid, name, publisher=publisher, **{k: v for k, v in s.items() if v not in (None, "")})
     if tags:
@@ -334,13 +334,13 @@ def add_item(st: Store, kind: str, fields: dict, document: dict | None = None, t
     check note kept in notes. An item that already exists (same evidence, see Store.find_twin) is not inserted again:
     missing fields are filled and the answer says 'already exists'."""
     if kind not in ITEM_KINDS:
-        raise ValueError(f"kind must be one of {', '.join(ITEM_KINDS)}")
+        raise UserError("mcp.bad_kind", items=', '.join(ITEM_KINDS))
     fields = {k: v for k, v in dict(fields or {}).items() if v not in (None, "")}
     for k in ("id", "created_at", "updated_at", "document_id"):
         fields.pop(k, None)   # document via `document`
     fields.pop("status", None)            # status is set by the verified flag only
     if verified and allow_verify and not (verification_note or "").strip():
-        raise ValueError("verified=true needs a verification_note (what was checked against which source)")
+        raise UserError("mcp.verified_needs_note")
     tags = _check_tags(st, tags)
     project = (project or "session").strip()
     warnings = []
@@ -354,13 +354,13 @@ def add_item(st: Store, kind: str, fields: dict, document: dict | None = None, t
             warnings.append("no document/source given – item stays unverified; add a document with url + publisher")
         if series:
             if kind not in ("observation", "forecast"):
-                raise ValueError("series can only be attached to observations or forecasts")
+                raise UserError("mcp.series_only_observations")
             fields["series_id"], w = _series(st, series, tags)
             if w:
                 warnings.append(w)
         elif fields.get("series_id"):
             if not st.db.execute("SELECT 1 FROM series WHERE id = ?", (fields["series_id"],)).fetchone():
-                raise ValueError(f"series '{fields['series_id']}' does not exist – pass `series` {{id, name, …}} to create it")
+                raise UserError("mcp.series_missing", series_id=fields['series_id'])
         if verified and allow_verify and document:
             fields["status"] = "verified"
             fields["notes"] = (f"{fields['notes']} | " if fields.get("notes") else "") + f"Verified: {verification_note.strip()}"
@@ -442,25 +442,25 @@ def update_item(st: Store, kind: str, id, changes: dict, note: str | None = None
         return out
     allowed_kinds = ITEM_KINDS + ("series", "document", "dataset")
     if kind not in allowed_kinds:
-        raise ValueError(f"kind must be one of {', '.join(allowed_kinds)}")
+        raise UserError("mcp.bad_kind", items=', '.join(allowed_kinds))
     changes = dict(changes or {})
     tags = changes.pop("tags", None)
     for k in ("id", "created_at", "updated_at", "url_key"):
         if k in changes:
-            raise ValueError(f"'{k}' cannot be changed")
+            raise UserError("mcp.field_fixed", k=k)
     key = str(id) if kind == "series" else int(id)
     row = st.db.execute(f"SELECT * FROM {kind} WHERE id = ?", (key,)).fetchone()
     if row is None:
-        raise LookupError(f"{kind} {id} not found")
+        raise UserLookupError("mcp.item_not_found", kind=kind, id=id)
     visible = (q.doc_visible(st, key, include_internal, project) if kind == "document"
                else q.is_visible(st, kind, row, include_internal, project))
     if not visible:
-        raise PermissionError(f"{kind} {id} is internal; pass include_internal=true (or its project)")
+        raise UserPermissionError("mcp.item_internal", kind=kind, id=id)
     unknown = set(changes) - set(row.keys()) - ({"publisher"} if kind == "document" else set())
     if unknown:
-        raise ValueError(f"unknown {kind} fields {sorted(unknown)}")
+        raise UserError("mcp.unknown_fields", kind=kind, unknown=sorted(unknown))
     if kind == "document" and "url" in changes:
-        raise ValueError("document url cannot be changed here (it is the de-duplication key)")
+        raise UserError("mcp.document_url_fixed")
     if kind == "document" and "publisher" in changes:
         # publishing house by name or id (an unknown name creates the publisher); the journal is its own field
         name = changes.pop("publisher")
@@ -477,7 +477,7 @@ def update_item(st: Store, kind: str, id, changes: dict, note: str | None = None
             note = f"Session check (not an independent verification): {note.strip()}"
     verifying = changes.get("status") == "verified" and row["status"] != "verified" if "status" in row.keys() else False
     if verifying and not (note or "").strip():
-        raise ValueError("setting status 'verified' needs a note saying what was checked against which source")
+        raise UserError("mcp.verified_status_needs_note")
     if note and "notes" in row.keys() and "notes" not in changes:
         prefix = "Verified: " if verifying else ""
         changes["notes"] = (f"{row['notes']} | " if row["notes"] else "") + prefix + note.strip()
@@ -499,7 +499,7 @@ def update_item(st: Store, kind: str, id, changes: dict, note: str | None = None
 def mark_checked(st: Store, series_id: str, next_expected: str | None = None, update_hint: str | None = None,
                  note: str | None = None, checked_on: str | None = None) -> dict:
     if not st.db.execute("SELECT 1 FROM series WHERE id = ?", (series_id,)).fetchone():
-        raise LookupError(f"series {series_id} not found")
+        raise UserLookupError("mcp.series_not_found", series_id=series_id)
     changes = {"last_checked": checked_on or date.today().isoformat()}
     if next_expected:
         changes["next_expected"] = next_expected
@@ -518,7 +518,7 @@ def forecast_list(st: Store, state: str = "due", industry=None, topic=None, incl
     states = {"due": ("due",), "open": ("open", "due"), "resolved": ("hit", "partly", "miss", "unresolvable"),
               "all": fc.OUTCOMES}
     if state not in states:
-        raise ValueError("state must be due, open, resolved or all")
+        raise UserError("mcp.bad_forecast_state")
     f.append(f"x.outcome IN ({','.join('?' * len(states[state]))})")
     p += list(states[state])
     rows = st.db.execute(f"SELECT x.* FROM forecast x WHERE {' AND '.join(f)}", p).fetchall()
@@ -745,9 +745,9 @@ def add_items_batch(st: Store, items: list) -> dict:
     """fundus_add(items=[…]): add each item with the same validation as a single call; a failing item does not stop
     the others. Max 100 items per call."""
     if not isinstance(items, list):
-        raise ValueError("items must be a list of objects")
+        raise UserError("mcp.items_not_objects")
     if len(items) > 100:
-        raise ValueError("at most 100 items per call – split the rest into another call")
+        raise UserError("mcp.too_many_items")
     results, added, duplicates, errors = [], 0, 0, 0
     for i, it in enumerate(items):
         if not isinstance(it, dict):
@@ -829,7 +829,7 @@ def vocab_add(st: Store, facet: str, value: str, label: str, parent: str | None 
               description: str | None = None) -> dict:
     """Register a missing tag value (the implementation behind fundus_add_vocab)."""
     if facet not in ("industry", "topic", "region"):
-        raise ValueError("facet must be industry, topic or region")
+        raise UserError("mcp.bad_facet")
     with st.batch(_actor()):
         v = st.add_vocab(facet, value, label, parent=parent, description=description)
         st.log("vocab", f"{facet}:{v}", "insert", {"label": label, "parent": parent})
@@ -886,7 +886,7 @@ def fundus_exhibit(id_or_slug: str, include_internal: bool = False, project: str
 def exhibit_add(st: Store, html: str, png: str, script: str | None = None, project: str | None = None,
                 deck: str | None = None, note: str = "", set: str | None = None) -> dict:
     if not html or not png:
-        raise ValueError("html and png (paths on the Spark) are required")
+        raise UserError("mcp.html_png_required")
     return ex.register(st, html, png, script=script, project=project, deck=deck, note=note or "", actor=_actor(), set_ref=set)
 
 
@@ -909,20 +909,20 @@ def exhibit_set(st: Store, action: str = "list", project: str | None = None, tit
         folders = [folders]
     if action == "create":
         if not project or not title:
-            raise ValueError("create needs project and title (and normally folders=[its own folder])")
+            raise UserError("mcp.set_create_needs")
         return ex.create_set(st, project, title, folders or [], slug=slug, note=note, actor=_actor())
     if action == "list":
         return {"sets": ex.list_sets(st, project)}
     if action == "show":
         ref = slug or title
         if not ref:
-            raise ValueError("show needs project and slug (or 'project/set' as slug, or the set id)")
+            raise UserError("mcp.set_show_needs")
         return ex.show_set(st, ref, project=project)
     if action == "rename":
         if not slug or not title:
-            raise ValueError("rename needs slug (the set: 'project/set', id, or slug + project) and title (the full presentation name)")
+            raise UserError("mcp.set_rename_needs")
         return ex.rename_set(st, slug, title=title, note=note, project=project, actor=_actor())
-    raise ValueError("action must be create, list, show or rename")
+    raise UserError("mcp.set_bad_action")
 
 
 def fundus_exhibit_set(action: str = "list", project: str | None = None, title: str | None = None,
@@ -951,9 +951,8 @@ def exhibit_lock(st: Store, action: str = "status", set: str | None = None, exhi
     if action == "history":
         return {"locks": locks.history(st, project)}
     if action == "unlock":
-        raise PermissionError("unlocking is Falk's decision alone: he does it in the portal (with confirmation) or in the terminal. "
-                              "Do not try other ways – to work on an archived slide or set, copy it with fundus_exhibit_copy")
-    raise ValueError("action must be lock, status or history")
+        raise UserPermissionError("mcp.unlock_falk_only")
+    raise UserError("mcp.lock_bad_action")
 
 
 def fundus_exhibit_lock(action: str = "status", set: str | None = None, exhibit: str | None = None,
@@ -974,11 +973,11 @@ def exhibit_copy(st: Store, exhibit: str | None = None, set: str | None = None, 
                  project: str | None = None) -> Any:
     from fundus import locks
     if bool(exhibit) == bool(set):
-        raise ValueError("give exhibit (copy one slide) or set (copy a whole slide set)")
+        raise UserError("mcp.copy_give_exhibit_or_set")
     if exhibit:
         return locks.copy_exhibit(st, exhibit, to_set=to_set, slug=slug, folder=folder, version=version, project=project, actor=_actor())
     if not title or not folder:
-        raise ValueError("copying a set needs title (of the new set) and folder (its own project-relative folder)")
+        raise UserError("mcp.copy_set_needs_title_folder")
     return locks.copy_set(st, set, title, folder, slug=slug, project=project, actor=_actor())
 
 
@@ -1003,13 +1002,13 @@ def exhibit_trash(st: Store, action: str = "list", target: str | None = None, re
         return trash.listing(st)
     if action == "trash":
         if not target or not refs:
-            raise ValueError("trash needs target (slide | set | project) and refs")
+            raise UserError("mcp.trash_needs_target_refs")
         return trash.trash(st, target, refs, project=project, actor=_actor())
     if action == "restore":
         if trash_id is None:
-            raise ValueError("restore needs trash_id (from action='list')")
+            raise UserError("mcp.restore_needs_trash_id")
         return trash.restore(st, trash_id, actor=_actor())
-    raise ValueError("action: list | trash | restore (emptying the trash is Falk's, in the portal)")
+    raise UserError("mcp.trash_bad_action")
 
 
 def fundus_exhibit_trash(action: str = "list", target: str | None = None, refs: list[str] | None = None,
@@ -1031,12 +1030,12 @@ def exhibit_archive(st: Store, action: str = "list", target: str = "slide", refs
     if action == "list":
         return archive.listing(st, query, project, limit=100)
     if not refs:
-        raise ValueError(f"{action} needs refs")
+        raise UserError("mcp.action_needs_refs", action=action)
     if action == "archive":
         return archive.archive(st, target, refs, project=project, actor=_actor())
     if action == "unarchive":
         return archive.unarchive(st, target, refs, project=project, actor=_actor())
-    raise ValueError("action: list | archive | unarchive")
+    raise UserError("mcp.archive_bad_action")
 
 
 def fundus_exhibit_archive(action: str = "list", target: str = "slide", refs: list[str] | None = None,
@@ -1058,12 +1057,12 @@ def exhibit_favorite(st: Store, action: str = "list", refs: list[str] | None = N
     if action == "list":
         return favorites.listing(st, project, set)
     if not refs:
-        raise ValueError(f"{action} needs refs")
+        raise UserError("mcp.action_needs_refs", action=action)
     if action in ("add", "mark"):
         return favorites.mark(st, refs, True, actor=_actor())
     if action in ("remove", "unmark"):
         return favorites.mark(st, refs, False, actor=_actor())
-    raise ValueError("action: list | add | remove")
+    raise UserError("mcp.favorite_bad_action")
 
 
 def fundus_exhibit_favorite(action: str = "list", refs: list[str] | None = None, project: str | None = None,
@@ -1094,12 +1093,12 @@ def fundus_exhibit_manage(action: str, refs: list[str] | None = None, target: st
         if target == "set":
             source = ref0 or set
             if not source:
-                raise ValueError("copying a set needs the set to copy (refs=[set] or set=…)")
+                raise UserError("mcp.copy_set_needs_set")
             src = ex.resolve_set(st, source, project)
             return locks.copy_set(st, source, title or src["title"], folder or "exhibits", slug=slug, project=project,
                                   actor=_actor())
         if not ref0:
-            raise ValueError("give the slide to copy (refs=[exhibit]) – or target='set' to copy a whole slide set")
+            raise UserError("mcp.copy_give_slide")
         return locks.copy_exhibit(st, ref0, to_set=to, slug=slug, folder=folder, version=version, project=project,
                                   actor=_actor())
 
@@ -1171,9 +1170,9 @@ def _dataset_add_files(st: Store, paths, title=None, description=None, source_ti
         from fundus import dataset_catalog as cat
         ps = paths if isinstance(paths, list) else [paths]
         if len(ps) != 1:
-            raise ValueError("reference=true registers ONE folder or file (its path); nothing is copied")
+            raise UserError("mcp.reference_one_path")
         if dataset:
-            raise ValueError("a reference cannot be a new version of a dataset; register it as its own reference")
+            raise UserError("mcp.reference_no_version")
         res = cat.add_reference(st, ps[0], title=title, description=description, source_title=source_title, publisher=publisher,
                                 url_=url, license=license, published=published, project=project, visibility=visibility,
                                 frequency=frequency, next_expected=next_expected, update_hint=update_hint, note=note,
@@ -1294,7 +1293,7 @@ def dataset_one(st: Store, ref: str, action: str = "get", sql: str | None = None
     if action in ("assign", "unassign"):      # portal projects: the dataset shows under the project below its slide sets
         from fundus import project_data
         if not project:
-            raise ValueError(f"{action} needs project='<project slug>'")
+            raise UserError("mcp.action_needs_project", action=action)
         out = (project_data.assign(st, ref, project, folder=folder, actor=_actor()) if action == "assign"
                else project_data.unassign(st, ref, project, actor=_actor()))
         out["projects"] = project_data.dataset_projects(st, out["dataset"])
@@ -1310,8 +1309,7 @@ def dataset_one(st: Store, ref: str, action: str = "get", sql: str | None = None
         return d
     if action == "update":
         if not changes:
-            raise ValueError(f"update needs changes, e.g. {{'frequency': 'annual', 'next_expected': '2027-09', 'update_hint': '…'}}; "
-                             f"editable: {', '.join(sorted(datasets.EDITABLE))}")
+            raise UserError("mcp.update_needs_changes", items=', '.join(sorted(datasets.EDITABLE)))
         out = datasets.update(st, ref, changes, actor=_actor())
         log("update", sorted(changes))
         return out
@@ -1321,18 +1319,18 @@ def dataset_one(st: Store, ref: str, action: str = "get", sql: str | None = None
         return out
     if action == "query":
         if not sql:
-            raise ValueError("query needs sql (SELECT … FROM <table view> – see views in the answer, the first table is also t)")
+            raise UserError("mcp.query_needs_sql")
         out = datasets.query(st, ref, sql, limit=limit or 500)
         log("query", sql[:300])
         return out
     if action == "at":
         if not at:
-            raise ValueError("at needs at='YYYY-MM-DD'")
+            raise UserError("mcp.at_needs_date")
         log("show", {"at": at})
         return tx.version_at(st, ref, at, include_internal=include_internal, project=project)
     if action == "version":
         if version is None or not changes:
-            raise ValueError(f"version needs version=N and changes {{{', '.join(tx.VERSION_FIELDS)}}}")
+            raise UserError("mcp.version_needs_changes", items=', '.join(tx.VERSION_FIELDS))
         out = tx.set_version(st, ref, int(version), changes, actor=_actor())
         log("update", {"version": version, "fields": sorted(changes)})
         return out
@@ -1352,7 +1350,7 @@ def dataset_one(st: Store, ref: str, action: str = "get", sql: str | None = None
         if confirm:
             log("update", {"evict": True})
         return out
-    raise ValueError("action: get | preview | query | update | redescribe | at | version | assign | unassign | evict | rehydrate")
+    raise UserError("mcp.dataset_bad_action")
 
 
 def fundus_dataset(ref: str | None = None, action: str = "get", sql: str | None = None, table: str | None = None,
@@ -1399,9 +1397,9 @@ def exhibit_deck(st: Store, action: str = "set", project: str | None = None, nam
     if action == "pptx":
         from fundus import pptx_export as pe
         if not name:
-            raise ValueError("pptx needs name ('project/name' or the deck id)")
+            raise UserError("mcp.pptx_needs_name")
         if version not in pe.VERSIONS:
-            raise ValueError(f"version must be one of {', '.join(pe.VERSIONS)}")
+            raise UserError("mcp.bad_pptx_version", items=', '.join(pe.VERSIONS))
         seq = decks.get_sequence(st, name, project=project)
         out = pe.default_out(st, deck=seq["id"])
         res = pe.export(st, deck=seq["id"], out=out, version=version, only_ready=bool(only_ready))
@@ -1409,17 +1407,17 @@ def exhibit_deck(st: Store, action: str = "set", project: str | None = None, nam
         return res
     if action == "set":
         if not project or not name or not slides:
-            raise ValueError("set needs project, name and slides (PNG paths or exhibit refs in slide order)")
+            raise UserError("mcp.deck_set_needs")
         return decks.set_sequence(st, project, name, slides, title=title, set_ref=set, pdf=pdf, actor=_actor())
     if action == "list":
         return {"decks": decks.list_sequences(st, project)}
     if action == "show":
         if not name:
-            raise ValueError("show needs name ('project/name' or the deck id) or project + name")
+            raise UserError("mcp.deck_show_needs")
         return decks.get_sequence(st, name, project=project)
     if action == "pdf":
         if not pdf:
-            raise ValueError("pdf needs pdf (absolute path on the Spark)")
+            raise UserError("mcp.deck_pdf_needs")
         out = decks.import_pdf(st, pdf, project=project, name=name, actor=_actor())
         if title and isinstance(out, dict) and out.get("id"):
             decks.rename_sequence(st, out["id"], title, actor=_actor())
@@ -1427,9 +1425,9 @@ def exhibit_deck(st: Store, action: str = "set", project: str | None = None, nam
         return out
     if action == "rename":
         if not name or not title:
-            raise ValueError("rename needs name ('project/name', the deck id, or name + project) and title (the full presentation name)")
+            raise UserError("mcp.deck_rename_needs")
         return decks.rename_sequence(st, name, title, project=project, actor=_actor())
-    raise ValueError("action must be set, list, show, pdf, rename or pptx")
+    raise UserError("mcp.deck_bad_action")
 
 
 def fundus_exhibit_deck(action: str = "set", project: str | None = None, name: str | None = None,
@@ -1459,15 +1457,14 @@ def review_tool(st: Store, action: str = "list", project: str | None = None, sli
         elif len(projs) == 1:
             project = projs[0]
         else:
-            raise ValueError(f"the references span several projects ({', '.join(projs)}) – a review belongs to one project; "
-                             "pass project=… (once per project)")
+            raise UserError("mcp.review_several_projects", items=', '.join(projs))
         slides = [str(s["id"]) for s in got["slides"] if s["project"] == project]
         if not slides:
-            raise ValueError(f"no slides of {project} in {refs}")
+            raise UserError("mcp.no_slides_of_project", project=project, refs=refs)
         set = deck = None
     if action == "loop":
         if not project:
-            raise ValueError("loop needs project and slides (exhibit refs) or set or deck")
+            raise UserError("mcp.loop_needs")
         out = rl.start(st, project, slides=slides, set_ref=set, deck=deck, iterations=iterations, focus=focus, model=model, by=_actor())
         if _IN_SERVER:
             rl.tick(st, _start_gemini)
@@ -1486,9 +1483,9 @@ def review_tool(st: Store, action: str = "list", project: str | None = None, sli
         return rl.stop(st, loop)
     if action in ("share", "gemini"):
         if not project:
-            raise ValueError(f"{action} needs project and slides (exhibit refs) or set or deck")
+            raise UserError("mcp.action_needs_slides", action=action)
         if action == "share" and not people:
-            raise ValueError("share needs people (names 'Name, Vorname') – for an AI-only check use action='gemini'")
+            raise UserError("mcp.share_needs_people")
         out = rv.create(st, project, slides=slides, set_ref=set, deck=deck, title=title,
                         people=people if action == "share" else [], gemini=action == "gemini", focus=focus,
                         expires_days=expires_days, model=model, actor=_actor())
@@ -1505,14 +1502,14 @@ def review_tool(st: Store, action: str = "list", project: str | None = None, sli
         from fundus import gemini as gm
         return gm.models()
     if review is None:
-        raise ValueError(f"{action} needs review (id)")
+        raise UserError("mcp.action_needs_review", action=action)
     if action == "show":
         return rv.get(st, review)
     if action == "invite":
         return rv.invite(st, review, people or ([person] if person else []), actor=_actor())
     if action == "revoke":
         if not person:
-            raise ValueError("revoke needs person")
+            raise UserError("mcp.revoke_needs_person")
         return rv.revoke(st, review, person, actor=_actor())
     if action == "close":
         return rv.close(st, review, actor=_actor())
@@ -1521,8 +1518,7 @@ def review_tool(st: Store, action: str = "list", project: str | None = None, sli
     if action == "rerun":
         _start_gemini(int(review), retry=True)
         return {"review": int(review), "note": "Gemini checks the slides that failed or are missing again"}
-    raise ValueError("action must be share, gemini, loop, loop_status, loop_stop, list, show, invite, revoke, close, rerun, "
-                     "people or models")
+    raise UserError("mcp.review_bad_action")
 
 
 def fundus_review(action: str = "list", project: str | None = None, slides: list[str] | None = None,
@@ -1761,6 +1757,41 @@ def _api_response(request, payload, status=200):
     return JSONResponse(payload, status_code=status, headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
 
 
+def _api_error(request, e: BaseException, status: int = 400, /, **extra):
+    """Error answer of a portal route for exception `e` (0.3.8): {"error": text, "code": code} for a coded error
+    (fundus.i18n.UserError …) with the text in the request's language, {"error": text} for any other exception as
+    before. `extra` adds fields (e.g. status/by/since of a team lock)."""
+    if isinstance(e, sqlite3.Error):    # security review 0.3.8 (N1): no SQL or file paths in answers, details to the log
+        log.warning("database error on %s: %s", request.url.path, e)
+        return _api_fail(request, "api.internal_error", max(status, 500))
+    return _api_response(request, i18n.error_payload(e, i18n.request_language(request), **extra), status)
+
+
+def _api_fail(request, code: str, status: int = 400, /, **vars):
+    """Error answer for a literal message of a route: {"error": text in the request's language, "code": code}."""
+    return _api_response(request, i18n.message_payload(code, i18n.request_language(request), **vars), status)
+
+
+def _lang_route(handler, header_only: bool = False):
+    """Wrap a route handler so it runs in the request's language (fundus.i18n.current_lang): every text rendered while
+    answering – UserError messages, the settings schema, labels – uses it; worker threads inherit it (contextvars).
+    MCP tools are not routes and keep their texts as written (fundus.i18n: source language). `header_only`: only
+    X-Fundus-Lang counts (the iPhone app API)."""
+    import functools
+    import inspect
+    if inspect.iscoroutinefunction(handler):
+        @functools.wraps(handler)
+        async def run(request):
+            with i18n.use_lang(i18n.request_language(request, header_only=header_only)):
+                return await handler(request)
+    else:
+        @functools.wraps(handler)
+        def run(request):
+            with i18n.use_lang(i18n.request_language(request, header_only=header_only)):
+                return handler(request)
+    return run
+
+
 def _same_origin(request) -> bool:
     """Writes only from the portal itself: a browser sends Origin on every POST; it must be this server. Requests
     without Origin (curl, scripts in the Tailnet) pass – CSRF needs a browser."""
@@ -1774,15 +1805,15 @@ def _same_origin(request) -> bool:
 async def _json_body(request):
     """Body of a portal write: same origin, application/json, a JSON object. Returns (body, None) or (None, error response)."""
     if not _same_origin(request):
-        return None, _api_response(request, {"error": "cross-origin write refused"}, 403)
+        return None, _api_fail(request, "api.cross_origin", 403)
     if request.headers.get("content-type", "").split(";")[0].strip() != "application/json":
-        return None, _api_response(request, {"error": "send application/json"}, 415)
+        return None, _api_fail(request, "api.send_json", 415)
     try:
         body = await request.json()
     except ValueError:
-        return None, _api_response(request, {"error": "invalid JSON"}, 400)
+        return None, _api_fail(request, "api.invalid_json", 400)
     if not isinstance(body, dict):
-        return None, _api_response(request, {"error": "invalid body"}, 400)
+        return None, _api_fail(request, "api.invalid_body", 400)
     return body, None
 
 
@@ -1796,19 +1827,19 @@ async def deck_api(request):
     did = request.path_params["did"]
     has_label, has_default = "short_label" in body, "default" in body
     if not (has_label or has_default):
-        return _api_response(request, {"error": "give 'short_label' and/or 'default'"}, 400)
+        return _api_fail(request, "api.deck_give_label_or_default", 400)
     label = body.get("short_label")
     if has_label and not (label is None or isinstance(label, str)):
-        return _api_response(request, {"error": "'short_label' must be text or null"}, 400)
+        return _api_fail(request, "api.short_label_type", 400)
     if has_default and not isinstance(body.get("default"), bool):
-        return _api_response(request, {"error": "'default' must be true or false"}, 400)
+        return _api_fail(request, "api.default_type", 400)
 
     def run(st):
         seq = decks.get_sequence(st, did)                # 404 before any change
         if has_default and not seq.get("set_id"):
-            raise ValueError("deck has no slide set")
+            raise UserError("api.deck_no_set")
         if has_label and len(" ".join(str(label or "").split())) > decks.LABEL_MAX:
-            raise ValueError(f"short_label: höchstens {decks.LABEL_MAX} Zeichen")
+            raise UserError("api.short_label_too_long", max=decks.LABEL_MAX)
         if has_label:
             decks.set_label(st, did, label, actor="portal")
         if has_default:
@@ -1824,9 +1855,9 @@ async def exhibit_notes_api(request):
         return err
     eid, text = body.get("id"), body.get("speaker_notes")
     if not isinstance(eid, int) or isinstance(eid, bool) or eid <= 0:
-        return _api_response(request, {"error": "'id' must be the slide id"}, 400)
+        return _api_fail(request, "api.id_slide", 400)
     if "speaker_notes" not in body or not (text is None or isinstance(text, str)):
-        return _api_response(request, {"error": "'speaker_notes' must be text or null"}, 400)
+        return _api_fail(request, "api.speaker_notes_type", 400)
     return _api_call(request, lambda st: ex.set_speaker_notes(st, str(eid), text, actor="portal"))
 
 
@@ -1846,18 +1877,18 @@ async def exhibit_sharing(request):
                 data = ex.set_sharing(st, str(body["id"]), sharing, actor="portal")
             elif body.get("set") is not None:
                 if not str(body["set"]).isdigit():
-                    return _api_response(request, {"error": "'set' must be the set id"}, 400)
+                    return _api_fail(request, "api.set_id", 400)
                 data = ex.set_set_sharing(st, str(body["set"]), sharing, actor="portal")
             elif body.get("project"):
                 data = ex.set_project_sharing(st, str(body["project"]), sharing, actor="portal")
             else:
-                return _api_response(request, {"error": "give 'project', 'set' or 'id'"}, 400)
+                return _api_fail(request, "api.give_project_set_id", 400)
     except PermissionError as e:
-        return _api_response(request, {"error": str(e)}, 403)
+        return _api_error(request, e, 403)
     except LookupError as e:
-        return _api_response(request, {"error": str(e.args[0]) if e.args else "not found"}, 404)
+        return _api_error(request, e, 404)
     except (ValueError, sqlite3.Error) as e:
-        return _api_response(request, {"error": str(e)}, 400)
+        return _api_error(request, e, 400)
     return _api_response(request, data)
 
 
@@ -1870,18 +1901,18 @@ async def names(request):
         return err
     title = body.get("title")
     if title is not None and not isinstance(title, str):
-        return _api_response(request, {"error": "'title' must be text"}, 400)
+        return _api_fail(request, "api.title_type", 400)
     try:
         with _lock:
             st = _store()
             if body.get("set") is not None:
                 if not str(body["set"]).isdigit():
-                    return _api_response(request, {"error": "'set' must be the set id"}, 400)
+                    return _api_fail(request, "api.set_id", 400)
                 t = " ".join((title or "").split())
                 if not t:
-                    return _api_response(request, {"error": "a slide set needs a title"}, 400)
+                    return _api_fail(request, "api.set_needs_title", 400)
                 if len(t) > projects.TITLE_MAX:
-                    return _api_response(request, {"error": f"title longer than {projects.TITLE_MAX} characters"}, 400)
+                    return _api_fail(request, "api.title_too_long", 400, max=projects.TITLE_MAX)
                 row = ex.resolve_set(st, str(body["set"]))
                 if t == row["title"]:
                     data = {"project": row["project"], **ex.set_info(st, row), "changed": False}
@@ -1890,11 +1921,11 @@ async def names(request):
             elif body.get("project"):
                 data = projects.set_title(st, str(body["project"]), title, actor="portal")
             else:
-                return _api_response(request, {"error": "give 'project' or 'set'"}, 400)
+                return _api_fail(request, "api.give_project_or_set", 400)
     except LookupError as e:
-        return _api_response(request, {"error": str(e.args[0]) if e.args else "not found"}, 404)
+        return _api_error(request, e, 404)
     except (ValueError, PermissionError, sqlite3.Error) as e:
-        return _api_response(request, {"error": str(e)}, 400)
+        return _api_error(request, e, 400)
     return _api_response(request, data)
 
 
@@ -1916,7 +1947,7 @@ async def stats_api(request):
     try:
         data = json.loads(_json(await run_in_threadpool(compute)))
     except (sqlite3.Error, OSError, ValueError) as e:
-        return _api_response(request, {"error": str(e)}, 500)
+        return _api_error(request, e, 500)
     _stats_cache.update(data=data, at=time.monotonic())
     return _api_response(request, data)
 
@@ -1940,12 +1971,12 @@ async def locks_api(request):
         return err
     action = body.get("action")
     if action not in ("lock", "unlock"):
-        return _api_response(request, {"error": "action must be lock or unlock"}, 400)
+        return _api_fail(request, "api.lock_bad_action", 400)
     if (body.get("set") is None) == (body.get("id") is None):
-        return _api_response(request, {"error": "give 'set' (set id) or 'id' (exhibit id)"}, 400)
+        return _api_fail(request, "api.give_set_or_id", 400)
     ref = str(body.get("set") if body.get("set") is not None else body.get("id"))
     if not ref.isdigit():
-        return _api_response(request, {"error": "'set' and 'id' are numeric ids"}, 400)
+        return _api_fail(request, "api.numeric_ids", 400)
     kw = {"set_ref": ref} if body.get("set") is not None else {"exhibit": ref}
     note = body.get("note") if isinstance(body.get("note"), str) else None
     try:
@@ -1955,19 +1986,19 @@ async def locks_api(request):
                 data = locks.lock(st, note=note, actor="portal", **kw)
             else:
                 if request.headers.get("origin") is None:
-                    return _api_response(request, {"error": "unlock only from the portal in a browser"}, 403)
+                    return _api_fail(request, "api.unlock_portal_only", 403)
                 want = ex.resolve_set(st, ref)["slug"] if "set_ref" in kw else st.db.execute(
                     "SELECT slug FROM exhibit WHERE id = ?", (int(ref),)).fetchone()
                 want = want if isinstance(want, str) else (want[0] if want else None)
                 if want is None:
-                    return _api_response(request, {"error": "not found"}, 404)
+                    return _api_fail(request, "api.not_found", 404)
                 if str(body.get("confirm") or "").strip() != want:
-                    return _api_response(request, {"error": f"type '{want}' to confirm"}, 400)
+                    return _api_fail(request, "api.type_to_confirm", 400, want=want)
                 data = locks.unlock(st, note=note, actor="falk:portal", **kw)
     except LookupError as e:
-        return _api_response(request, {"error": str(e.args[0]) if e.args else "not found"}, 404)
+        return _api_error(request, e, 404)
     except (ValueError, PermissionError, sqlite3.Error) as e:
-        return _api_response(request, {"error": str(e)}, 400)
+        return _api_error(request, e, 400)
     return _api_response(request, data)
 
 
@@ -1987,9 +2018,9 @@ async def portal_settings(request):
             if "set_favorites" in body:
                 data.update(projects.set_set_favorites(_store(), body.get("set_favorites"), actor="portal"))
             if not data:
-                raise ValueError("send project_sort, project_pins and/or set_favorites")
+                raise UserError("api.send_sort_pins_favorites")
     except (ValueError, sqlite3.Error) as e:
-        return _api_response(request, {"error": str(e)}, 400)
+        return _api_error(request, e, 400)
     return _api_response(request, data)
 
 
@@ -2068,7 +2099,7 @@ async def admin_api(request):
                 limit = 100
             return _api_response(request, {"items": fundus.log.recent(limit=min(max(limit, 1), 200),
                                                                      level=qp.get("level") or "WARNING")})
-        return _api_response(request, {"error": "not found"}, 404)
+        return _api_fail(request, "api.not_found", 404)
     body, err = await _json_body(request)
     if err:
         return err
@@ -2084,8 +2115,8 @@ async def admin_api(request):
         if sub == "test/gemini":
             return _api_response(request, await run_in_threadpool(admin.test_gemini, draft))
     except ValueError as e:
-        return _api_response(request, {"error": str(e)}, 400)
-    return _api_response(request, {"error": "not found"}, 404)
+        return _api_error(request, e, 400)
+    return _api_fail(request, "api.not_found", 404)
 
 
 def _admin_devices(st, body: dict, request) -> dict:
@@ -2102,7 +2133,7 @@ def _admin_devices(st, body: dict, request) -> dict:
         return devices.create(st, body.get("name") or "", actor="portal", base_url=base)
     if action == "revoke":
         return devices.revoke(st, body.get("id"), actor="portal")
-    raise ValueError("action: create | revoke")
+    raise UserError("api.devices_bad_action")
 
 
 async def health_api(request):
@@ -2127,7 +2158,7 @@ async def usage_api(request):
         return err
     view = str(body.get("view") or "").strip().lower()
     if not PORTAL_VIEW.match(view):
-        return _api_response(request, {"error": "view: a portal route name (letters, digits, - and _)"}, 400)
+        return _api_fail(request, "api.bad_view", 400)
     record_usage(f"portal:{view}")
     return _api_response(request, {"ok": True, "view": view})
 
@@ -2146,26 +2177,27 @@ def _api_call(request, fn, *a, **kw):
     process (CLI import, session) gets 'database is locked' at once in WAL mode even with a busy timeout – it is rolled back
     and retried twice before the portal sees an error (3 Nov 2026: emptying the trash failed while a dataset was added)."""
     try:
-        for attempt in range(3):
-            try:
-                with _lock:
-                    data = fn(_store(), *a, **kw)
-                break
-            except sqlite3.OperationalError as e:
-                if "locked" not in str(e).lower() or attempt == 2:
-                    raise
-                _store().db.rollback()
-                log.info("database locked on %s, retrying: %s", request.url.path, e)
-                time.sleep(1.5 * (attempt + 1))
+        with i18n.use_lang(i18n.request_language(request)):     # also when a handler is called without _lang_route
+            for attempt in range(3):
+                try:
+                    with _lock:
+                        data = fn(_store(), *a, **kw)
+                    break
+                except sqlite3.OperationalError as e:
+                    if "locked" not in str(e).lower() or attempt == 2:
+                        raise
+                    _store().db.rollback()
+                    log.info("database locked on %s, retrying: %s", request.url.path, e)
+                    time.sleep(1.5 * (attempt + 1))
     except PermissionError as e:
-        return _api_response(request, {"error": str(e)}, 403)
+        return _api_error(request, e, 403)
     except LookupError as e:
-        return _api_response(request, {"error": str(e.args[0]) if e.args else "not found"}, 404)
+        return _api_error(request, e, 404)
     except (ValueError, TypeError, sqlite3.Error) as e:
         _store().db.rollback()
         msg = str(e.args[0]) if e.args else str(e)
         log.warning("%s %s → 400: %s: %s", request.method, request.url.path, type(e).__name__, msg[:300])
-        return _api_response(request, {"error": msg}, 400)
+        return _api_error(request, e, 400)
     return _api_response(request, data)
 
 
@@ -2179,7 +2211,7 @@ async def slide_search_api(request):
             kind=qp.get("kind") or None, limit=int(qp.get("limit") or 40), aspects=qp.get("aspects") != "0", include_internal=True,
             lang=qp.get("lang") or None, favorites=qp.get("favorites") in ("1", "true")))
     except (LookupError, ValueError, TypeError) as e:
-        return _api_response(request, {"error": str(e)}, 400)
+        return _api_error(request, e, 400)
     return _api_response(request, out)
 
 
@@ -2221,9 +2253,9 @@ async def collections_api(request):
         try:
             out = await anyio.to_thread.run_sync(lambda: ss.rerun(Store(_db_path), cid))
         except (LookupError, ValueError) as e:
-            return _api_response(request, {"error": str(e)}, 400)
+            return _api_error(request, e, 400)
         return _api_response(request, out)
-    return _api_response(request, {"error": "action must be update, delete or rerun"}, 400)
+    return _api_fail(request, "api.feedback_bad_action", 400)
 
 
 def _check_links_later(rid: int) -> None:
@@ -2312,14 +2344,14 @@ async def reviews_api(request):
             return _api_call(request, sr.undo, rid, body.get("position"), actor="portal")
         if act == "self_pos":
             return _api_call(request, sr.set_pos, rid, body.get("position"), actor="portal")
-        return _api_response(request, {"error": "action must be invite, revoke, close, rerun, self_verdict, self_undo or self_pos"}, 400)
+        return _api_fail(request, "api.review_bad_action", 400)
     if body.get("mode") == "self":
         from fundus import self_review as sr
         return _api_call(request, sr.start, str(body.get("project") or ""), set_ref=body.get("set"),
                          deck=body.get("deck"), slides=body.get("slides") or None)
     people = body.get("people") or []
     if not isinstance(people, list):
-        return _api_response(request, {"error": "'people' must be a list"}, 400)
+        return _api_fail(request, "api.people_list", 400)
     resp = _api_call(request, rv.create, str(body.get("project") or ""), slides=body.get("slides") or None,
                      set_ref=body.get("set"), deck=body.get("deck"), title=body.get("title"), people=people,
                      gemini=bool(body.get("gemini")), focus=body.get("focus"), expires_days=body.get("expires_days") or rv.EXPIRES_DAYS,
@@ -2392,11 +2424,11 @@ async def feedback_overlay_api(request):
         with _lock:
             p = ov.render(_store(), int(request.path_params.get("fid")))
     except LookupError as e:
-        return _api_response(request, {"error": str(e.args[0]) if e.args else "not found"}, 404)
+        return _api_error(request, e, 404)
     except (ValueError, sqlite3.Error) as e:
-        return _api_response(request, {"error": str(e)}, 400)
+        return _api_error(request, e, 400)
     if p is None:
-        return _api_response(request, {"error": "kein Overlay (keine Form oder kein PNG)"}, 404)
+        return _api_fail(request, "api.no_overlay", 404)
     return FileResponse(p, media_type="image/png", headers={"Cache-Control": "private, max-age=60"})
 
 
@@ -2452,11 +2484,11 @@ async def exhibit_api(request):
                     data["modules"] = admin.modules(st)          # optional areas shown in the sidebar (0.3)
                     data["evidence_count"] = admin.evidence_count(st)
     except PermissionError as e:
-        return _api_response(request, {"error": str(e)}, 403)
+        return _api_error(request, e, 403)
     except LookupError as e:
-        return _api_response(request, {"error": str(e.args[0]) if e.args else "not found"}, 404)
+        return _api_error(request, e, 404)
     except (ValueError, sqlite3.Error) as e:
-        return _api_response(request, {"error": str(e)}, 400)
+        return _api_error(request, e, 400)
     return _api_response(request, data)
 
 
@@ -2468,10 +2500,10 @@ async def exhibit_pptx(request):
     qp = request.query_params
     deck, set_ref = qp.get("deck") or None, qp.get("set") or None
     if bool(deck) == bool(set_ref):
-        return _api_response(request, {"error": "give deck=<id> or set=<id>"}, 400)
+        return _api_fail(request, "api.give_deck_or_set", 400)
     version = qp.get("version") or "deck"
     if version not in pe.VERSIONS:
-        return _api_response(request, {"error": f"version must be one of {', '.join(pe.VERSIONS)}"}, 400)
+        return _api_fail(request, "api.bad_pptx_version", 400, items=', '.join(pe.VERSIONS))
     only_ready = (qp.get("only_ready") or "").lower() in ("1", "true", "yes")
     try:
         with _lock:
@@ -2479,9 +2511,9 @@ async def exhibit_pptx(request):
             out = pe.default_out(st, deck=deck, set_ref=set_ref)
             res = pe.export(st, deck=deck, set_ref=set_ref, out=out, version=version, only_ready=only_ready)
     except (LookupError, PermissionError) as e:
-        return _api_response(request, {"error": str(e.args[0]) if e.args else str(e)}, 404 if isinstance(e, LookupError) else 403)
+        return _api_error(request, e, 404 if isinstance(e, LookupError) else 403)
     except (ValueError, sqlite3.Error) as e:
-        return _api_response(request, {"error": str(e)}, 400)
+        return _api_error(request, e, 400)
     from urllib.parse import quote
     name = f"{res['title'][:120]}.pptx"
     ascii_name = name.encode("ascii", "replace").decode().replace('"', "")
@@ -2576,7 +2608,7 @@ async def trash_api(request):
         return _api_call(request, lambda st: trash.purge(st, ids=body.get("ids") or [], actor="portal"))
     if a == "empty":
         return _api_call(request, lambda st: trash.purge(st, everything=True, actor="portal"))
-    return _api_response(request, {"error": "action: trash | restore | purge | empty"}, 400)
+    return _api_fail(request, "api.trash_bad_action", 400)
 
 
 async def archive_api(request):
@@ -2592,7 +2624,7 @@ async def archive_api(request):
         return err
     fn = {"archive": archive.archive, "unarchive": archive.unarchive}.get(body.get("action"))
     if fn is None:
-        return _api_response(request, {"error": "action: archive | unarchive"}, 400)
+        return _api_fail(request, "api.archive_bad_action", 400)
     return _api_call(request, lambda st: fn(st, body.get("target") or "slide", body.get("refs") or [], project=body.get("project"),
                                             actor="portal"))
 
@@ -2603,11 +2635,11 @@ def _own_call(request, fn, *a, **kw):
     try:
         return _api_response(request, fn(st, *a, **kw))
     except PermissionError as e:
-        return _api_response(request, {"error": str(e)}, 403)
+        return _api_error(request, e, 403)
     except LookupError as e:
-        return _api_response(request, {"error": str(e.args[0]) if e.args else "not found"}, 404)
+        return _api_error(request, e, 404)
     except (ValueError, TypeError, sqlite3.Error) as e:
-        return _api_response(request, {"error": str(e.args[0]) if e.args else str(e)}, 400)
+        return _api_error(request, e, 400)
     finally:
         st.close()
 
@@ -2618,16 +2650,16 @@ def _portal_reference(st: Store, body: dict) -> Any:
     from fundus import dataset_catalog as cat
     raw = str(body.get("path") or "").strip()
     if not raw:
-        raise ValueError("Pfad fehlt: ein Ordner oder eine Datei auf der Spark")
+        raise UserError("api.path_missing")
     p = Path(raw).expanduser()
     if not p.is_absolute():
-        raise ValueError("Bitte einen absoluten Pfad auf der Spark angeben, z. B. /home/…/Downloads/dump")
+        raise UserError("api.path_not_absolute")
     p = p.resolve()
     home = Path.home().resolve()
     if p == home or home not in p.parents:
-        raise ValueError(f"Der Pfad muss unterhalb von {home} liegen")
+        raise UserError("api.path_outside_home", home=home)
     if not p.exists():
-        raise ValueError(f"Nicht gefunden: {p}")
+        raise UserError("api.path_not_found", p=p)
     fields = {k: (str(body[k]).strip() or None) if body.get(k) not in (None, "") else None
               for k in ("title", "description", "source_title", "publisher", "license", "published", "project", "frequency",
                         "next_expected", "update_hint", "note", "retrieved_at", "script")}
@@ -2718,7 +2750,7 @@ async def datasets_api(request):
                 project_data.unassign(st, did, body.get("project"), actor="portal")
             return datasets.get(st, did)
         return _api_call(request, run)
-    return _api_response(request, {"error": "action: update | remove | restore | redescribe | rehydrate | assign | unassign"}, 400)
+    return _api_fail(request, "api.dataset_bad_action", 400)
 
 
 async def dataset_upload(request):
@@ -2727,11 +2759,11 @@ async def dataset_upload(request):
     import anyio
     from fundus import datasets
     if not _same_origin(request):
-        return _api_response(request, {"error": "cross-origin write refused"}, 403)
+        return _api_fail(request, "api.cross_origin", 403)
     try:
         form = await request.form(max_files=500, max_fields=50, max_part_size=datasets.MAX_BYTES)
     except Exception as e:
-        return _api_response(request, {"error": f"upload failed: {e}"}, 400)
+        return _api_fail(request, "api.upload_failed", 400, e=e)
     with _lock:
         base = datasets.files_dir(_store()) / "incoming" / f"upload-{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}"
     base.mkdir(parents=True, exist_ok=True)
@@ -2749,7 +2781,7 @@ async def dataset_upload(request):
                 await anyio.to_thread.run_sync(shutil.copyfileobj, f.file, out)
             n += 1
         if not n:
-            return _api_response(request, {"error": "no files"}, 400)
+            return _api_fail(request, "api.no_files", 400)
         meta = {k: (form.get(k) or None) for k in ("title", "description", "source_title", "publisher", "license", "published",
                                                    "project", "note", "dataset",
                                                    # a new version of a text with versions (portal: "Neue Fassung …")
@@ -2765,7 +2797,7 @@ async def dataset_upload(request):
         try:
             res = await anyio.to_thread.run_sync(run)
         except (ValueError, LookupError, FileNotFoundError, sqlite3.Error) as e:
-            return _api_response(request, {"error": str(e)}, 400)
+            return _api_error(request, e, 400)
     finally:
         shutil.rmtree(base, ignore_errors=True)
     _photo_wake.set()
@@ -2846,10 +2878,11 @@ async def cleanup_api(request):
     elif action == "undo":
         kw = {"run_id": int(body.get("run") or 0)}
     elif action not in ("analyze", "apply"):
-        return _api_response(request, {"error": "action: analyze | apply | decide | undo"}, 400)
+        return _api_fail(request, "api.cleanup_bad_action", 400)
     with _cleanup_guard:
         if _cleanup_job.get("state") == "running":
-            return _api_response(request, {"error": "a clean-up run is still going", "job": dict(_cleanup_job)}, 409)
+            return _api_response(request, i18n.message_payload("api.cleanup_running", i18n.request_language(request))
+                                 | {"job": dict(_cleanup_job)}, 409)
         _cleanup_job.clear()
         _cleanup_job.update(state="running", action=action, started=time.strftime("%Y-%m-%d %H:%M:%S"))
         threading.Thread(target=_cleanup_thread, args=(action, kw), name="cleanup", daemon=True).start()
@@ -2903,56 +2936,57 @@ def build_server():
         if fn.__doc__:
             fn.__doc__ = site_text(fn.__doc__)
         server.add_tool(_counted(fn), structured_output=False)
-    server.custom_route("/exhibits/{name}", methods=["GET", "HEAD"], name="exhibit_file", include_in_schema=False)(exhibit_file)
-    server.custom_route("/api/exhibits", methods=["GET"], name="exhibit_api", include_in_schema=False)(exhibit_api)
-    server.custom_route("/api/exhibits/sharing", methods=["POST"], name="exhibit_sharing", include_in_schema=False)(exhibit_sharing)
-    server.custom_route("/api/exhibit-notes", methods=["POST"], name="exhibit_notes_api", include_in_schema=False)(exhibit_notes_api)
-    server.custom_route("/api/decks/{did:int}", methods=["POST"], name="deck_api", include_in_schema=False)(deck_api)
-    server.custom_route("/api/exhibits/move", methods=["POST"], name="move_api", include_in_schema=False)(move_api)
-    server.custom_route("/api/exhibits/export.pptx", methods=["GET"], name="exhibit_pptx_export", include_in_schema=False)(exhibit_pptx)
-    server.custom_route("/api/names", methods=["POST"], name="names", include_in_schema=False)(names)
-    server.custom_route("/api/portal/settings", methods=["POST"], name="portal_settings", include_in_schema=False)(portal_settings)
-    server.custom_route("/api/locks", methods=["GET", "POST"], name="locks_api", include_in_schema=False)(locks_api)
-    server.custom_route("/api/stats", methods=["GET"], name="stats_api", include_in_schema=False)(stats_api)
-    server.custom_route("/api/exhibits/{ref:path}", methods=["GET"], name="exhibit_api_one", include_in_schema=False)(exhibit_api)
-    server.custom_route("/api/reviewers", methods=["GET", "POST"], name="reviewers_api", include_in_schema=False)(reviewers_api)
-    server.custom_route("/api/reviews", methods=["GET", "POST"], name="reviews_api", include_in_schema=False)(reviews_api)
-    server.custom_route("/api/reviews/models", methods=["GET"], name="review_models", include_in_schema=False)(reviews_api)
-    server.custom_route("/api/reviews/{rid:int}", methods=["GET", "POST"], name="review_api", include_in_schema=False)(reviews_api)
-    server.custom_route("/api/reviews/{rid:int}/overview", methods=["GET"], name="review_overview", include_in_schema=False)(review_overview_api)
-    server.custom_route("/api/feedback", methods=["GET", "POST"], name="feedback_api", include_in_schema=False)(feedback_api)
-    server.custom_route("/api/feedback/counts", methods=["GET"], name="feedback_counts", include_in_schema=False)(feedback_api)
-    server.custom_route("/api/feedback/{fid:int}/overlay.png", methods=["GET"], name="feedback_overlay", include_in_schema=False)(feedback_overlay_api)
-    server.custom_route("/api/slide-search", methods=["GET"], name="slide_search", include_in_schema=False)(slide_search_api)
-    server.custom_route("/api/collections", methods=["GET", "POST"], name="collections_api", include_in_schema=False)(collections_api)
-    server.custom_route("/api/collections/{cid:int}", methods=["GET", "POST"], name="collection_api", include_in_schema=False)(collections_api)
-    server.custom_route("/api/slide-review/{ref:path}", methods=["GET"], name="slide_review", include_in_schema=False)(slide_review_api)
-    server.custom_route("/api/cleanup", methods=["GET", "POST"], name="cleanup_api", include_in_schema=False)(cleanup_api)
-    server.custom_route("/api/trash", methods=["GET", "POST"], name="trash_api", include_in_schema=False)(trash_api)
-    server.custom_route("/api/archive", methods=["GET", "POST"], name="archive_api", include_in_schema=False)(archive_api)
-    server.custom_route("/api/favorites", methods=["GET", "POST"], name="favorites_api", include_in_schema=False)(favorites_api)
-    server.custom_route("/api/datasets", methods=["GET"], name="datasets_api", include_in_schema=False)(datasets_api)
-    server.custom_route("/api/datasets/upload", methods=["POST"], name="dataset_upload", include_in_schema=False)(dataset_upload)
-    server.custom_route("/api/datasets/ask", methods=["POST"], name="dataset_ask", include_in_schema=False)(datasets_api)
-    server.custom_route("/api/datasets/catalog", methods=["GET"], name="dataset_catalog", include_in_schema=False)(datasets_api)
-    server.custom_route("/api/datasets/reference", methods=["POST"], name="dataset_reference", include_in_schema=False)(datasets_api)
-    server.custom_route("/api/datasets/{did:int}", methods=["GET", "POST"], name="dataset_api", include_in_schema=False)(datasets_api)
-    server.custom_route("/api/datasets/{did:int}/{sub}", methods=["GET", "POST"], name="dataset_sub", include_in_schema=False)(datasets_api)
-    server.custom_route("/datasets/{name}", methods=["GET"], name="dataset_file", include_in_schema=False)(dataset_file)
-    server.custom_route("/api/today", methods=["GET"], name="today_api", include_in_schema=False)(today_api)
-    server.custom_route("/api/evidence", methods=["GET"], name="evidence_api", include_in_schema=False)(evidence_api)
-    server.custom_route("/api/evidence/{kind}/{iid:int}", methods=["GET"], name="evidence_one", include_in_schema=False)(evidence_api)
-    server.custom_route("/api/admin/{sub:path}", methods=["GET", "POST"], name="admin_api", include_in_schema=False)(admin_api)
-    server.custom_route("/api/health", methods=["GET"], name="health_api", include_in_schema=False)(health_api)
-    server.custom_route("/api/usage", methods=["POST"], name="usage_api", include_in_schema=False)(usage_api)
-    server.custom_route("/api/verified/session", methods=["GET"], name="verified_api", include_in_schema=False)(verified_api)
+    server.custom_route("/exhibits/{name}", methods=["GET", "HEAD"], name="exhibit_file", include_in_schema=False)(_lang_route(exhibit_file))
+    server.custom_route("/api/exhibits", methods=["GET"], name="exhibit_api", include_in_schema=False)(_lang_route(exhibit_api))
+    server.custom_route("/api/exhibits/sharing", methods=["POST"], name="exhibit_sharing", include_in_schema=False)(_lang_route(exhibit_sharing))
+    server.custom_route("/api/exhibit-notes", methods=["POST"], name="exhibit_notes_api", include_in_schema=False)(_lang_route(exhibit_notes_api))
+    server.custom_route("/api/decks/{did:int}", methods=["POST"], name="deck_api", include_in_schema=False)(_lang_route(deck_api))
+    server.custom_route("/api/exhibits/move", methods=["POST"], name="move_api", include_in_schema=False)(_lang_route(move_api))
+    server.custom_route("/api/exhibits/export.pptx", methods=["GET"], name="exhibit_pptx_export", include_in_schema=False)(_lang_route(exhibit_pptx))
+    server.custom_route("/api/names", methods=["POST"], name="names", include_in_schema=False)(_lang_route(names))
+    server.custom_route("/api/portal/settings", methods=["POST"], name="portal_settings", include_in_schema=False)(_lang_route(portal_settings))
+    server.custom_route("/api/locks", methods=["GET", "POST"], name="locks_api", include_in_schema=False)(_lang_route(locks_api))
+    server.custom_route("/api/stats", methods=["GET"], name="stats_api", include_in_schema=False)(_lang_route(stats_api))
+    server.custom_route("/api/exhibits/{ref:path}", methods=["GET"], name="exhibit_api_one", include_in_schema=False)(_lang_route(exhibit_api))
+    server.custom_route("/api/reviewers", methods=["GET", "POST"], name="reviewers_api", include_in_schema=False)(_lang_route(reviewers_api))
+    server.custom_route("/api/reviews", methods=["GET", "POST"], name="reviews_api", include_in_schema=False)(_lang_route(reviews_api))
+    server.custom_route("/api/reviews/models", methods=["GET"], name="review_models", include_in_schema=False)(_lang_route(reviews_api))
+    server.custom_route("/api/reviews/{rid:int}", methods=["GET", "POST"], name="review_api", include_in_schema=False)(_lang_route(reviews_api))
+    server.custom_route("/api/reviews/{rid:int}/overview", methods=["GET"], name="review_overview", include_in_schema=False)(_lang_route(review_overview_api))
+    server.custom_route("/api/feedback", methods=["GET", "POST"], name="feedback_api", include_in_schema=False)(_lang_route(feedback_api))
+    server.custom_route("/api/feedback/counts", methods=["GET"], name="feedback_counts", include_in_schema=False)(_lang_route(feedback_api))
+    server.custom_route("/api/feedback/{fid:int}/overlay.png", methods=["GET"], name="feedback_overlay", include_in_schema=False)(_lang_route(feedback_overlay_api))
+    server.custom_route("/api/slide-search", methods=["GET"], name="slide_search", include_in_schema=False)(_lang_route(slide_search_api))
+    server.custom_route("/api/collections", methods=["GET", "POST"], name="collections_api", include_in_schema=False)(_lang_route(collections_api))
+    server.custom_route("/api/collections/{cid:int}", methods=["GET", "POST"], name="collection_api", include_in_schema=False)(_lang_route(collections_api))
+    server.custom_route("/api/slide-review/{ref:path}", methods=["GET"], name="slide_review", include_in_schema=False)(_lang_route(slide_review_api))
+    server.custom_route("/api/cleanup", methods=["GET", "POST"], name="cleanup_api", include_in_schema=False)(_lang_route(cleanup_api))
+    server.custom_route("/api/trash", methods=["GET", "POST"], name="trash_api", include_in_schema=False)(_lang_route(trash_api))
+    server.custom_route("/api/archive", methods=["GET", "POST"], name="archive_api", include_in_schema=False)(_lang_route(archive_api))
+    server.custom_route("/api/favorites", methods=["GET", "POST"], name="favorites_api", include_in_schema=False)(_lang_route(favorites_api))
+    server.custom_route("/api/datasets", methods=["GET"], name="datasets_api", include_in_schema=False)(_lang_route(datasets_api))
+    server.custom_route("/api/datasets/upload", methods=["POST"], name="dataset_upload", include_in_schema=False)(_lang_route(dataset_upload))
+    server.custom_route("/api/datasets/ask", methods=["POST"], name="dataset_ask", include_in_schema=False)(_lang_route(datasets_api))
+    server.custom_route("/api/datasets/catalog", methods=["GET"], name="dataset_catalog", include_in_schema=False)(_lang_route(datasets_api))
+    server.custom_route("/api/datasets/reference", methods=["POST"], name="dataset_reference", include_in_schema=False)(_lang_route(datasets_api))
+    server.custom_route("/api/datasets/{did:int}", methods=["GET", "POST"], name="dataset_api", include_in_schema=False)(_lang_route(datasets_api))
+    server.custom_route("/api/datasets/{did:int}/{sub}", methods=["GET", "POST"], name="dataset_sub", include_in_schema=False)(_lang_route(datasets_api))
+    server.custom_route("/datasets/{name}", methods=["GET"], name="dataset_file", include_in_schema=False)(_lang_route(dataset_file))
+    server.custom_route("/api/today", methods=["GET"], name="today_api", include_in_schema=False)(_lang_route(today_api))
+    server.custom_route("/api/evidence", methods=["GET"], name="evidence_api", include_in_schema=False)(_lang_route(evidence_api))
+    server.custom_route("/api/evidence/{kind}/{iid:int}", methods=["GET"], name="evidence_one", include_in_schema=False)(_lang_route(evidence_api))
+    server.custom_route("/api/admin/{sub:path}", methods=["GET", "POST"], name="admin_api", include_in_schema=False)(_lang_route(admin_api))
+    server.custom_route("/api/health", methods=["GET"], name="health_api", include_in_schema=False)(_lang_route(health_api))
+    server.custom_route("/api/usage", methods=["POST"], name="usage_api", include_in_schema=False)(_lang_route(usage_api))
+    server.custom_route("/api/verified/session", methods=["GET"], name="verified_api", include_in_schema=False)(_lang_route(verified_api))
     for route in [r for mod in mods for r in mod.routes()]:      # routes of the modules this installation serves
-        server.custom_route(route.path, methods=list(route.methods), name=route.name, include_in_schema=False)(route.handler)
+        server.custom_route(route.path, methods=list(route.methods), name=route.name, include_in_schema=False)(
+            _lang_route(route.handler, header_only=route.path.startswith("/api/app/")))   # app: header only, codes stay
     for path in ("/favicon.ico", "/apple-touch-icon.png", "/apple-touch-icon-precomposed.png",
                  "/apple-touch-icon-{size}.png", "/apple-touch-icon-{size}-precomposed.png"):
-        server.custom_route(path, methods=["GET", "HEAD"], name=f"icon{path}", include_in_schema=False)(site_icon)
+        server.custom_route(path, methods=["GET", "HEAD"], name=f"icon{path}", include_in_schema=False)(_lang_route(site_icon))
     for path in ("/", "/portal", "/portal/{path:path}"):
-        server.custom_route(path, methods=["GET", "HEAD"], name=f"portal{path}", include_in_schema=False)(portal_file)
+        server.custom_route(path, methods=["GET", "HEAD"], name=f"portal{path}", include_in_schema=False)(_lang_route(portal_file))
     return server
 
 

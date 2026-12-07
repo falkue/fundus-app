@@ -9,6 +9,7 @@ from __future__ import annotations
 from datetime import datetime
 
 from fundus import exhibits as ex
+from fundus.i18n import UserError
 from fundus.store import Store
 
 
@@ -19,7 +20,7 @@ def _now() -> str:
 def _ids(store: Store, refs) -> list[int]:
     refs = refs if isinstance(refs, (list, tuple)) else [refs]
     if not refs:
-        raise ValueError("refs: slide ids or 'project/set/slug'")
+        raise UserError("favorites.bad_refs")
     return list(dict.fromkeys(ex._resolve(store, r, include_internal=True)["id"] for r in refs))
 
 
@@ -31,7 +32,7 @@ def mark(store: Store, refs, on: bool = True, actor: str = "cli") -> dict:
         for i in ids:
             if on:
                 if store.db.execute("SELECT 1 FROM exhibit WHERE id = ? AND project = ?", (i, ex.TRASH_PROJECT)).fetchone():
-                    raise ValueError(f"slide {i} is in the trash – restore it first")
+                    raise UserError("favorites.in_trash", i=i)
                 n += store.db.execute("UPDATE exhibit SET favorite_at = ?, favorite_by = ? WHERE id = ? AND favorite_at IS NULL",
                                       (_now(), actor, i)).rowcount
             else:

@@ -17,14 +17,23 @@ import shutil
 from pathlib import Path
 
 from fundus import exhibits as ex
+from fundus import i18n
+from fundus.i18n import UserError, UserLookupError
 from fundus.store import Store
 
-UNLOCK_HINT = ("only Falk can unlock (portal, with confirmation); to work on it, copy it: "
-               "fundus_exhibit_manage(action='copy', refs=[exhibit], to=set) or fundus_exhibit_manage(action='copy', target='set', refs=[set], title=…, folder=…)")
+UNLOCK_HINT = i18n.lazy("locks.unlock_hint")   # "only Falk can unlock …; to work on it, copy it: fundus_exhibit_manage(…)"
 
 
 class Locked(PermissionError):
     """A write on a locked slide or set."""
+
+
+class LockedError(i18n.CodedError, Locked):
+    """Locked with a message code (fundus.i18n): the text follows the request's language, MCP answers stay English."""
+
+    def __init__(self, code: str, **vars):
+        self._init_coded(code, vars)
+        Locked.__init__(self, self.text())
 
 
 def _brief(row) -> dict:
@@ -65,18 +74,21 @@ def _name(store: Store, eid: int) -> str:
     return f"{r['project']}/{r['set_slug']}/{r['slug']}" if r else str(eid)
 
 
-def guard_exhibit(store: Store, eid: int, what: str) -> None:
+def guard_exhibit(store: Store, eid: int, what) -> None:
+    """Raise Locked when the slide is archived. `what` names the refused write (a lazy text "locks.what.*" or a str)."""
     lk = exhibit_lock(store, eid)
     if lk:
-        how = "its slide set is locked" if lk["target"] == "set" else "it is locked"
-        raise Locked(f"slide {_name(store, eid)} is archived ({how} since {lk['locked_at']}): {what} refused – {UNLOCK_HINT}")
+        how = i18n.lazy("locks.how.set_locked" if lk["target"] == "set" else "locks.how.locked")
+        raise LockedError("locks.slide_archived", name=_name(store, eid), how=how, since=lk["locked_at"], what=what,
+                          hint=UNLOCK_HINT)
 
 
-def guard_set(store: Store, set_id: int, what: str) -> None:
+def guard_set(store: Store, set_id: int, what) -> None:
     lk = set_lock(store, set_id)
     if lk:
         r = store.db.execute("SELECT project, slug FROM exhibit_set WHERE id = ?", (set_id,)).fetchone()
-        raise Locked(f"slide set {r['project']}/{r['slug']} is archived (locked since {lk['locked_at']}): {what} refused – {UNLOCK_HINT}")
+        raise LockedError("locks.set_archived", project=r["project"], slug=r["slug"], since=lk["locked_at"], what=what,
+                          hint=UNLOCK_HINT)
 
 
 # ------------------------------------------------------------------ while a review runs
@@ -119,23 +131,24 @@ def review_locks(store: Store, ids=None, project: str | None = None) -> dict[int
     return out
 
 
-def guard_review(store: Store, eid: int, what: str) -> None:
+def guard_review(store: Store, eid: int, what) -> None:
     rs = review_locks(store, [eid]).get(eid)
     if not rs:
         return
     parts = []
     for r in rs:
-        who = (f"Gemini" if r["gemini"] else "") + (" and " if r["gemini"] and r["people"] else "") + (r["people"] or "")
-        parts.append(f"review #{r['review']} ({who}{', invitation until ' + r['until'][:10] if r['until'] else ''})")
-    raise Locked(f"slide {_name(store, eid)} is under review: {'; '.join(parts)} – {what} refused until the review is done, "
-                 "the reviewer's assignment is withdrawn or the invitation expires; to work on it now, copy it (fundus_exhibit_manage(action='copy'))")
+        who = i18n.tr("locks.who_gemini_people", people=r["people"]) if r["gemini"] and r["people"] else \
+            "Gemini" if r["gemini"] else (r["people"] or "")
+        parts.append(i18n.tr("locks.review_part_until", review=r["review"], who=who, until=r["until"][:10]) if r["until"]
+                     else i18n.tr("locks.review_part", review=r["review"], who=who))
+    raise LockedError("locks.under_review", name=_name(store, eid), reviews="; ".join(parts), what=what)
 
 
 # ------------------------------------------------------------------ lock / unlock
 def lock(store: Store, set_ref=None, exhibit=None, project: str | None = None, note: str | None = None, actor: str = "cli") -> dict:
     """Lock a slide set (set_ref: id, 'project/set' or slug with project) or a single slide (exhibit: id or ref)."""
     if bool(set_ref) == bool(exhibit):
-        raise ValueError("give either set (a slide set) or exhibit (one slide)")
+        raise UserError("locks.give_set_or_exhibit")
     if set_ref:
         row = ex.resolve_set(store, set_ref, project)
         target, tid, label = "set", row["id"], f"{row['project']}/{row['slug']}"
@@ -161,7 +174,7 @@ def lock(store: Store, set_ref=None, exhibit=None, project: str | None = None, n
 def unlock(store: Store, set_ref=None, exhibit=None, project: str | None = None, note: str | None = None, actor: str = "falk") -> dict:
     """Remove a lock – only for Falk's explicit request (portal with confirmation, interactive terminal). Never from an agent."""
     if bool(set_ref) == bool(exhibit):
-        raise ValueError("give either set or exhibit")
+        raise UserError("locks.set_or_exhibit")
     if set_ref:
         row = ex.resolve_set(store, set_ref, project)
         target, tid, label = "set", row["id"], f"{row['project']}/{row['slug']}"
@@ -170,10 +183,9 @@ def unlock(store: Store, set_ref=None, exhibit=None, project: str | None = None,
         target, tid, label = "exhibit", row["id"], _name(store, row["id"])
     r = store.db.execute("SELECT * FROM exhibit_lock WHERE target = ? AND target_id = ? AND unlocked_at IS NULL", (target, tid)).fetchone()
     if r is None:
-        hint = ""
         if target == "exhibit" and exhibit_lock(store, tid):
-            hint = " – it is frozen by its slide set's lock; unlock the set"
-        raise LookupError(f"{label} has no lock of its own{hint}")
+            raise UserLookupError("locks.no_own_lock_set", label=label)
+        raise UserLookupError("locks.no_own_lock", label=label)
     with store.batch(actor):
         store.db.execute("UPDATE exhibit_lock SET unlocked_at = ?, unlocked_by = ?, unlock_note = ? WHERE id = ?",
                          (ex._now(), actor, (note or "").strip() or None, r["id"]))
@@ -231,7 +243,7 @@ def _preview(store: Store, eid: int) -> str | None:
 def _project_root(store: Store, project: str) -> Path:
     root = ex.project_roots_by_slug(store).get(project)
     if root is None:
-        raise LookupError(f"project folder of '{project}' not found under ~/Projects")
+        raise UserLookupError("locks.no_project_folder", project=project)
     return root
 
 
@@ -246,7 +258,7 @@ def _target_folder(store: Store, set_row, folder: str | None) -> str:
 def _place(src: Path, dst: Path) -> None:
     if dst.exists():
         if dst.read_bytes() != src.read_bytes():
-            raise ValueError(f"{dst} exists with other content – give another slug or folder")
+            raise UserError("locks.dst_exists", dst=dst)
         return
     dst.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(src, dst)
@@ -261,14 +273,14 @@ def copy_exhibit(store: Store, exhibit, to_set=None, slug: str | None = None, fo
     row = ex._resolve(store, exhibit, include_internal=True, project=ex._slug(project) if project else None)
     dst_set = ex.resolve_set(store, to_set, row["project"]) if to_set not in (None, "") else \
         store.db.execute("SELECT * FROM exhibit_set WHERE id = ?", (row["set_id"],)).fetchone()
-    guard_set(store, dst_set["id"], "a new slide (copy)")
+    guard_set(store, dst_set["id"], i18n.lazy("locks.what.new_slide_copy"))
     n = int(version or row["current_version"])
     v = store.db.execute("SELECT * FROM exhibit_version WHERE exhibit_id = ? AND n = ?", (row["id"], n)).fetchone()
     if v is None:
-        raise LookupError(f"{_name(store, row['id'])} has no version {n}")
+        raise UserLookupError("locks.no_version", name=_name(store, row['id']), n=n)
     new_slug = ex.exhibit_slug(slug) if slug else row["slug"]
     if store.db.execute("SELECT 1 FROM exhibit WHERE set_id = ? AND slug = ?", (dst_set["id"], new_slug)).fetchone():
-        raise ValueError(f"slide set {dst_set['project']}/{dst_set['slug']} has a slide '{new_slug}' already – give slug=…")
+        raise UserError("locks.slug_taken", project=dst_set['project'], slug=dst_set['slug'], new_slug=new_slug)
     dest = _project_root(store, row["project"]) / _target_folder(store, dst_set, folder)
     png = dest / f"{new_slug}.png"
     _place(ex.file_path(store, v["png_sha"], "png"), png)

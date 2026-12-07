@@ -93,3 +93,48 @@ def test_executable_urls_refused(store):
         with pytest.raises(ValueError):
             store.document("T", url=bad, publisher="P")
     assert store.document("T", url="https://example.org/a", publisher="P")
+
+
+def test_i18n_placeholders_are_plain_names_only(monkeypatch):
+    # security review 0.3.8 (N2): a catalogue text cannot reach attributes or items of the values (exceptions are values)
+    from fundus import i18n
+    monkeypatch.setitem(i18n.catalog("en"), "x.probe", "a {error.__class__} b {error} c {v[0]} d {missing}")
+    out = i18n.tr("x.probe", "en", error=ValueError("boom"), v=["secret"])
+    assert out == "a {error.__class__} b boom c {v[0]} d {missing}"
+    assert i18n.tr("x.probe", "en", error="{0.__class__}", v=[]).count("{0.__class__}") == 1   # values stay literal
+
+
+def test_locale_fields_are_plain_names():
+    import json
+    import re
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent / "fundus" / "locales"
+    bad = []
+    for f in root.glob("*.json"):
+        for k, v in json.loads(f.read_text(encoding="utf-8")).items():
+            for s in (v.values() if isinstance(v, dict) else [v]) if not k.startswith("@") else []:
+                bad += [(f.name, k, m) for m in re.findall(r"(?<!\{)\{([^{}]*)\}(?!\})", str(s))
+                        if m and not re.fullmatch(r"[A-Za-z_]\w*(![rsa])?(:[^{}]*)?", m)]
+    assert bad == [], bad
+
+
+def test_portal_has_no_html_sinks():
+    # security review 0.3.8 (N3): translated strings carry archive content as placeholders – the portal builds text nodes
+    # only (t/tn/el); innerHTML & co. stay banned
+    import re
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent / "portal"
+    sink = re.compile(r"\.(innerHTML|outerHTML)\s*=|insertAdjacentHTML\s*\(|\bsrcdoc\b|document\.write\s*\(|\.html\(")
+    hits = [f"{p.relative_to(root)}:{i}" for p in root.rglob("*.js") if "vendor" not in p.parts
+            for i, line in enumerate(p.read_text(encoding="utf-8", errors="replace").splitlines(), 1) if sink.search(line)]
+    assert hits == [], hits
+
+
+def test_api_database_error_is_generic(tmp_path):
+    # security review 0.3.8 (N1): SQL text and file paths of a database error stay in the log
+    import sqlite3
+    from fundus import mcp_server as m
+    from test_i18n_server import answer, request
+    code, body = answer(m._api_error(request(headers={"X-Fundus-Lang": "en"}),
+                                     sqlite3.OperationalError("no such table: secret_tbl /home/x/data.sqlite"), 400))
+    assert code == 500 and body["code"] == "api.internal_error" and "secret_tbl" not in body["error"]

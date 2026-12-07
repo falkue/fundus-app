@@ -13,6 +13,7 @@ import threading
 from datetime import datetime, timezone
 
 from fundus import reviews as rv
+from fundus.i18n import UserError, UserLookupError
 from fundus.store import Store
 
 DEFAULT_ROUNDS = 5
@@ -28,7 +29,7 @@ def _now() -> str:
 def _row(store: Store, loop_id) -> dict:
     r = store.db.execute("SELECT * FROM review_loop WHERE id = ?", (int(loop_id),)).fetchone()
     if r is None:
-        raise LookupError(f"loop {loop_id} not found")
+        raise UserLookupError("review_loop.not_found", loop_id=loop_id)
     return dict(r)
 
 
@@ -44,16 +45,15 @@ def start(store: Store, project: str, slides=None, set_ref=None, deck=None, iter
     from fundus import exhibits as ex
     n = DEFAULT_ROUNDS if iterations is None else int(iterations)
     if not 1 <= n <= MAX_ROUNDS:
-        raise ValueError(f"iterations must be 1-{MAX_ROUNDS}")
+        raise UserError("review_loop.bad_iterations", max_rounds=MAX_ROUNDS)
     project = ex._slug(project)
     _, _, _, ids = rv._slides_for(store, project, slides, set_ref, deck)   # validates the scope now, not in the ticker
     if not ids:
-        raise ValueError("no slides to check")
+        raise UserError("review_loop.no_slides")
     busy = store.db.execute("SELECT id FROM review_loop WHERE project = ? AND state IN ('queued','checking','waiting')",
                             (project,)).fetchone()
     if busy:
-        raise ValueError(f"loop {busy[0]} is still running for {project} – fundus_review(action='loop_status', loop={busy[0]}) "
-                         "or action='loop_stop'")
+        raise UserError("review_loop.still_running", busy=busy[0], project=project)
     scope = {"slides": [str(s) for s in slides]} if slides else {"deck": deck} if deck not in (None, "") else {"set": set_ref}
     cur = store.db.execute("INSERT INTO review_loop(project, scope, focus, model, max_rounds, exhibits, rounds, created_by) "
                            "VALUES (?,?,?,?,?,?,?,?)", (project, json.dumps(scope), json.dumps(focus) if focus else None, model, n,
@@ -158,11 +158,11 @@ def status(store: Store, loop_id=None, project: str | None = None) -> dict:
     """A loop's state, rounds, the running check's progress and – when it is the session's turn – what to do next."""
     if loop_id is None:
         if not project:
-            raise ValueError("loop_status needs loop (id) or project")
+            raise UserError("review_loop.status_needs")
         from fundus import exhibits as ex
         r = store.db.execute("SELECT id FROM review_loop WHERE project = ? ORDER BY id DESC LIMIT 1", (ex._slug(project),)).fetchone()
         if r is None:
-            raise LookupError(f"no loop for {project}")
+            raise UserLookupError("review_loop.none_for_project", project=project)
         loop_id = r[0]
     lp = _row(store, loop_id)
     ids = json.loads(lp["exhibits"] or "[]")

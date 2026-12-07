@@ -1,10 +1,11 @@
 <!doctype html>
+<!-- i18n: done (0.3.8): statische Texte tragen data-i18n*, js/lib/i18n.js übersetzt sie beim Start (applyStatic) -->
 <html lang="de-CH">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Fundus-Portal</title>
-<meta name="description" content="Fundus-Portal: Folien und Grafiken aus dem zentralen Evidenzarchiv, je Projekt und Foliensatz, mit eigenen Namen, Sichtbarkeit und Prüfungen durch Personen und Gemini.">
+<title data-i18n="nav.title.portal">Fundus-Portal</title>
+<meta name="description" data-i18n-content="nav.meta.description" content="Fundus-Portal: Folien und Grafiken aus dem zentralen Evidenzarchiv, je Projekt und Foliensatz, mit eigenen Namen, Sichtbarkeit und Prüfungen durch Personen und Gemini.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 20 20%22%3E%3Crect width=%2220%22 height=%2220%22 rx=%226%22 fill=%22%231c1a17%22/%3E%3Crect x=%226%22 y=%226%22 width=%228%22 height=%228%22 rx=%222%22 fill=%22none%22 stroke=%22%23fff%22 stroke-width=%222%22/%3E%3C/svg%3E">
 <link rel="alternate icon" href="icons/favicon.ico" sizes="any">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
@@ -13,13 +14,24 @@
 <link rel="stylesheet" href="css/tokens.css?v=2">
 <link rel="stylesheet" href="css/app.css?v=3">
 <link rel="stylesheet" href="stats/charts.css">
-<link rel="stylesheet" href="css/portal.css?v=70">
+<link rel="stylesheet" href="css/portal.css?v=73">
 <link rel="stylesheet" href="js/review-kit/review-kit.css?v=2">
 <link rel="stylesheet" href="css/selbstreview.css?v=3">
 <link rel="stylesheet" href="css/tour.css?v=1">
 <script>
   // Theme früh setzen (kein Flackern): auto | light | dark aus localStorage
   try { var t = localStorage.getItem('fundus-theme'); if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t; } catch (e) {}
+  // Sprache früh setzen (0.3.8): <html lang/dir> für Silbentrennung und Screenreader, Cookie fundus_lang für die erste
+  // Anfrage an den Server. Liste wie LANGS in js/lib/i18n.js (id: [locale, dir]); tests/js/i18n_test.mjs prüft, dass beide gleich sind.
+  try { (function () {
+    var L = { de: ['de-CH', 'ltr'], en: ['en-GB', 'ltr'] };
+    var p = null; try { p = localStorage.getItem('fundus-lang'); } catch (e) {}
+    var id = L[p] ? p : null, n = navigator.languages || [navigator.language || ''];
+    for (var i = 0; !id && i < n.length; i++) { var b = String(n[i] || '').toLowerCase().split(/[-_]/)[0]; if (L[b]) id = b; }
+    id = id || 'en';
+    document.documentElement.lang = L[id][0]; document.documentElement.dir = L[id][1];
+    document.cookie = 'fundus_lang=' + id + '; path=/; SameSite=Lax; max-age=31536000';
+  })(); } catch (e) {}
 </script>
 </head>
 <body>
@@ -70,9 +82,9 @@
 </svg>
 
 <div class="mobile-bar" id="mobile-bar">
-  <button type="button" class="mobile-bar__btn" id="nav-open" aria-label="Menü öffnen" aria-controls="sidebar" aria-expanded="false">☰</button>
+  <button type="button" class="mobile-bar__btn" id="nav-open" aria-label="Menü öffnen" data-i18n-aria-label="nav.mobile.open" aria-controls="sidebar" aria-expanded="false">☰</button>
   <a class="mobile-bar__title" href="#heute">Fundus</a>
-  <a class="mobile-bar__btn" href="#suche" aria-label="Suchen">⌕</a>
+  <a class="mobile-bar__btn" href="#suche" aria-label="Suchen" data-i18n-aria-label="common.action.search">⌕</a>
 </div>
 <div class="nav-scrim" id="nav-scrim" hidden></div>
 <div class="shell" id="shell">
@@ -81,26 +93,34 @@
       <span class="brand__logo" aria-hidden="true"></span>
       <span class="brand__text">
         <span class="brand__title">Fundus</span>
-        <span class="brand__sub" id="brand-sub">Evidenzarchiv</span>
+        <span class="brand__sub" id="brand-sub" data-i18n="nav.brand.sub">Evidenzarchiv</span>
       </span>
-      <button type="button" class="sidebar__toggle" id="sidebar-hide" title="Seitenleiste ausblenden (Strg/⌘ + \)" aria-label="Seitenleiste ausblenden" aria-controls="sidebar"><svg class="nav__icon" viewBox="0 0 16 16" aria-hidden="true"><use href="#ic-sidebar"/></svg></button>
+      <button type="button" class="sidebar__toggle" id="sidebar-hide" title="Seitenleiste ausblenden (Strg/⌘ + \)" aria-label="Seitenleiste ausblenden" data-i18n-title="nav.sidebar.hide_title" data-i18n-aria-label="nav.sidebar.hide" aria-controls="sidebar"><svg class="nav__icon" viewBox="0 0 16 16" aria-hidden="true"><use href="#ic-sidebar"/></svg></button>
     </div>
-    <nav id="nav" aria-label="Bereiche"></nav>
+    <nav id="nav" aria-label="Bereiche" data-i18n-aria-label="nav.sidebar.areas"></nav>
     <div class="sidebar__foot">
       <div class="sidebar__links" id="sidebar-links"></div>
       <div class="sidebar__footrow">
-        <div class="theme-toggle" role="group" aria-label="Erscheinungsbild" id="theme-toggle">
-          <button type="button" data-theme="auto" aria-pressed="true">Auto</button>
-          <button type="button" data-theme="light" aria-pressed="false">Hell</button>
-          <button type="button" data-theme="dark" aria-pressed="false">Dunkel</button>
+        <div class="theme-toggle" role="group" aria-label="Erscheinungsbild" data-i18n-aria-label="nav.theme.group" id="theme-toggle">
+          <button type="button" data-theme="auto" aria-pressed="true" data-i18n="nav.theme.auto">Auto</button>
+          <button type="button" data-theme="light" aria-pressed="false" data-i18n="nav.theme.light">Hell</button>
+          <button type="button" data-theme="dark" aria-pressed="false" data-i18n="nav.theme.dark">Dunkel</button>
         </div>
-        <a class="sidebar__gear" id="nav-admin" href="#verwaltung" title="Verwaltung: lokales Modell, Gemini, Fundus Cloud, System" aria-label="Verwaltung"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#ic-gear"/></svg></a>
+        <a class="sidebar__gear" id="nav-admin" href="#verwaltung" title="Verwaltung: lokales Modell, Gemini, Fundus Cloud, System" aria-label="Verwaltung" data-i18n-title="nav.admin.title" data-i18n-aria-label="nav.admin.label"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#ic-gear"/></svg></a>
       </div>
-      <div class="sidebar__status" id="sidebar-status"><span class="status-dot status-dot--unknown" aria-hidden="true"></span><span>Verbinde mit Fundus…</span></div>
+      <!-- Sprachwahl (0.3.8): main.js baut die Knöpfe aus LANGS neu; ab vier Sprachen eine Auswahlliste -->
+      <div class="sidebar__footrow sidebar__footrow--lang">
+        <div class="lang-toggle" role="group" aria-label="Sprache" data-i18n-aria-label="nav.lang.group" id="lang-toggle">
+          <button type="button" data-lang="auto" aria-pressed="true" data-i18n="nav.lang.auto">Auto</button>
+          <button type="button" data-lang="de" aria-pressed="false" lang="de-CH">DE</button>
+          <button type="button" data-lang="en" aria-pressed="false" lang="en-GB">EN</button>
+        </div>
+      </div>
+      <div class="sidebar__status" id="sidebar-status"><span class="status-dot status-dot--unknown" aria-hidden="true"></span><span data-i18n="nav.status.connecting">Verbinde mit Fundus…</span></div>
     </div>
   </aside>
-  <div class="sidebar__resizer" id="sidebar-resizer" role="separator" aria-orientation="vertical" aria-controls="sidebar" aria-label="Breite der Seitenleiste" tabindex="0" title="Ziehen: Breite ändern · Doppelklick: Standardbreite"></div>
-  <button type="button" class="sidebar__show" id="sidebar-show" title="Seitenleiste einblenden (Strg/⌘ + \)" aria-label="Seitenleiste einblenden" aria-controls="sidebar" hidden><svg class="nav__icon" viewBox="0 0 16 16" aria-hidden="true"><use href="#ic-sidebar"/></svg></button>
+  <div class="sidebar__resizer" id="sidebar-resizer" role="separator" aria-orientation="vertical" aria-controls="sidebar" aria-label="Breite der Seitenleiste" tabindex="0" title="Ziehen: Breite ändern · Doppelklick: Standardbreite" data-i18n-aria-label="nav.sidebar.width" data-i18n-title="nav.sidebar.width_title"></div>
+  <button type="button" class="sidebar__show" id="sidebar-show" title="Seitenleiste einblenden (Strg/⌘ + \)" aria-label="Seitenleiste einblenden" data-i18n-title="nav.sidebar.show_title" data-i18n-aria-label="nav.sidebar.show" aria-controls="sidebar" hidden><svg class="nav__icon" viewBox="0 0 16 16" aria-hidden="true"><use href="#ic-sidebar"/></svg></button>
   <main class="main">
     <div class="main__inner" id="view" aria-live="polite">
       <div class="skeleton" aria-hidden="true"><div class="skeleton__bar"></div><div class="skeleton__bar"></div><div class="skeleton__bar"></div></div>
@@ -115,6 +135,6 @@
   "@floating-ui/core": "./stats/vendor/floating-ui/core.js",
   "@floating-ui/dom": "./stats/vendor/floating-ui/dom.js"
 }}</script>
-<script type="module" src="js/main.js?v=103"></script>
+<script type="module" src="js/main.js?v=106"></script>
 </body>
 </html>

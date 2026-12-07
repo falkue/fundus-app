@@ -10,6 +10,7 @@ they are; `session_verified` lists them (`fundus verified --by-session`) so Falk
 from __future__ import annotations
 
 from fundus import query as q
+from fundus.i18n import UserError, UserLookupError, UserPermissionError
 from fundus.store import ITEM_KINDS, Store
 
 SESSION_ACTOR_SQL = "(c.actor = 'mcp' OR c.actor LIKE 'mcp:%')"
@@ -23,15 +24,15 @@ def is_session_actor(actor: str | None) -> bool:
 def set_verified(store: Store, kind: str, item_id, note: str, actor: str = "cli") -> dict:
     """Mark one item verified – only for the CLI (Falk) and independent checks; never call this from an MCP tool."""
     if is_session_actor(actor):
-        raise PermissionError("sessions never set 'verified' – independent checks (people, Gemini) or Falk on the CLI do")
+        raise UserPermissionError("verify.sessions_never_verify")
     if kind not in STATUS_KINDS:
-        raise ValueError(f"kind must be one of {', '.join(STATUS_KINDS)}")
+        raise UserError("verify.bad_kind", items=', '.join(STATUS_KINDS))
     note = (note or "").strip()
     if not note:
-        raise ValueError("a note is required: what was checked against which source")
+        raise UserError("verify.note_required")
     row = store.db.execute(f"SELECT id, status, notes FROM {kind} WHERE id = ?", (int(item_id),)).fetchone()
     if row is None:
-        raise LookupError(f"{kind} {item_id} not found")
+        raise UserLookupError("verify.not_found", kind=kind, item_id=item_id)
     notes = (f"{row['notes']} | " if row["notes"] else "") + f"Verified: {note}"
     with store.batch(actor):
         diff = store.update(kind, row["id"], {"status": "verified", "notes": notes})

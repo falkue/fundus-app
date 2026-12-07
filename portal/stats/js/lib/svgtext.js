@@ -9,6 +9,7 @@
  *
  * Setzt data-truncated="true", wenn gekürzt wurde. Elemente müssen im DOM hängen (Messung).
  */
+// i18n: done – no UI text (layout helper)
 const ELLIPSIS = '…';
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -80,11 +81,11 @@ export function wrapText(node, maxWidth, { maxLines = 2, lineHeight = 1.25 } = {
     lines[lastIdx] = last;
   }
   probe.remove();
-  lines.forEach((t, i) => {
+  lines.forEach((txt, i) => {
     const ts = document.createElementNS(SVG_NS, 'tspan');
     ts.setAttribute('x', x);
     ts.setAttribute('dy', i === 0 ? '0' : `${lineHeight}em`);
-    ts.textContent = t;
+    ts.textContent = txt;
     node.append(ts);
   });
   if (truncated) { node.dataset.truncated = 'true'; setTitle(node, full); } else { delete node.dataset.truncated; }
@@ -97,9 +98,9 @@ export function measure(node) {
 }
 
 function setTitle(node, text) {
-  let t = node.querySelector(':scope > title');
-  if (!t) { t = document.createElementNS(SVG_NS, 'title'); node.append(t); }
-  t.textContent = text;
+  let ttl = node.querySelector(':scope > title');
+  if (!ttl) { ttl = document.createElementNS(SVG_NS, 'title'); node.append(ttl); }
+  ttl.textContent = text;
 }
 function removeTitle(node) { node.querySelector(':scope > title')?.remove(); }
 

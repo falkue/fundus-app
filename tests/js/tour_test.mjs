@@ -1,9 +1,15 @@
 /**
  * Tests für die „Was ist neu“-Tour (WP-6, kein DOM nötig – reine Funktionen aus portal/js/lib/tour.js).
- * Läuft mit: node tests/js/tour_test.mjs
+ * Läuft mit: node tests/js/tour_test.mjs [--lang de|en]   (0.3.8: Sprache des Portals statt eigener Sprachlogik)
  */
 import { readFileSync } from 'node:fs';
-import { shouldShow, pick, lang, placement, overlaps, STR } from '../../portal/js/lib/tour.js';
+
+const LANG = process.argv.includes('--lang') ? process.argv[process.argv.indexOf('--lang') + 1] : 'de';
+const mem = { 'fundus-lang': LANG };
+Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
+  getItem: (k) => (k in mem ? mem[k] : null), setItem: (k, v) => { mem[k] = String(v); }, removeItem: (k) => { delete mem[k]; } } });
+const { shouldShow, pick, placement, overlaps } = await import('../../portal/js/lib/tour.js');
+const { t, lang } = await import('../../portal/js/lib/i18n.js');
 
 let passed = 0, failed = 0;
 function check(name, cond, extra) {
@@ -26,12 +32,13 @@ eq(pick({ de: 'Weiter' }, 'en'), 'Weiter', 'fehlt en → de');
 eq(pick({ en: 'Next' }, 'de'), 'Next', 'fehlt de → en');
 eq(pick('nur Text', 'en'), 'nur Text', 'String bleibt');
 eq(pick(null, 'de'), '', 'null → leer');
-eq(lang({ language: 'en-GB' }), 'en', 'en-GB → en');
-eq(lang({ language: 'de-CH' }), 'de', 'de-CH → de');
-eq(lang({ language: 'fr-CH' }), 'de', 'fr → de (Standard)');
-eq(lang({}), 'de', 'ohne Sprache → de');
-eq(STR.en.count(2, 6), '2 of 6', 'Zähler en');
-eq(STR.de.count(2, 6), '2 von 6', 'Zähler de');
+eq(pick({ de: 'Weiter', en: 'Next' }), LANG === 'en' ? 'Next' : 'Weiter', 'pick ohne Sprache → Sprache des Portals');
+eq(pick({ de: 'Weiter', fr: 'Suivant' }, 'fr'), 'Suivant', 'weitere Sprache aus den Daten');
+eq(lang, LANG, 'Tour folgt i18n.lang');
+eq(t('tour.pop.count', { k: 2, n: 6 }), LANG === 'en' ? '2 of 6' : '2 von 6', 'Zähler aus tour.*');
+eq(t('tour.action.start'), LANG === 'en' ? 'Start tour (1 min)' : 'Tour starten (1 Min.)', 'Startknopf (de byte-gleich mit 0.3.6)');
+eq(t('tour.welcome.text', { n: 6, count: 6 }), LANG === 'en' ? '6 new features, shown in one minute.' : '6 Neuerungen, in einer Minute gezeigt.', 'Begrüssung Plural');
+check('Tour hat keine eigene Sprachlogik', !/navigator|fundus-tour-lang|localStorage/.test(readFileSync(new URL('../../portal/js/lib/tour.js', import.meta.url), 'utf8')));
 
 console.log('placement');
 const view = { w: 1440, h: 900 };
@@ -85,19 +92,24 @@ const inView = (p, v = view) => p.x >= 12 && p.y >= 12 && p.x + pop.w <= v.w - 1
   eq(placement(r, pop, view, 'nonsense').side, 'bottom', 'unbekannte Seite → unten');
 }
 
-for (const ver of ['0.3.6', '0.3.7']) {
+for (const [ver, nSteps] of [['0.3.6', 6], ['0.3.7', 6], ['0.3.8', 3]]) {
   console.log(`whatsnew/${ver}.json`);
   const c = JSON.parse(readFileSync(new URL(`../../portal/whatsnew/${ver}.json`, import.meta.url), 'utf8'));
   check(`Version ${ver}`, c.version === ver);
-  check('6 Features, de+en', c.features.length === 6 && c.features.every((f) => f.de && f.en));
-  check('6 Schritte', c.steps.length === 6);
-  const sentences = (t) => t.replace(/<[^>]+>/g, '').split(/(?<=[.!?])\s+/).filter((s) => s.trim()).length;
+  check('Features de+en', c.features.length >= 3 && c.features.every((f) => f.de && f.en));
+  check(`${nSteps} Schritte`, c.steps.length === nSteps);
+  const sentences = (x) => x.replace(/<[^>]+>/g, '').split(/(?<=[.!?])\s+/).filter((s) => s.trim()).length;
   for (const [i, s] of c.steps.entries()) {
     const texts = [s, s.fallback].filter(Boolean).flatMap((x) => [x.text, x.title].filter(Boolean));
-    check(`Schritt ${i + 1}: Ziel, Titel und Text de+en`, s.target && s.title.de && s.title.en && texts.every((t) => t.de && t.en));
-    check(`Schritt ${i + 1}: höchstens 2 Sätze`, [s.text, s.fallback?.text].filter(Boolean).every((t) => sentences(t.de) <= 2 && sentences(t.en) <= 2));
-    check(`Schritt ${i + 1}: nur erlaubte Tags`, texts.every((t) => !/<(?!\/?(kbd|b|strong|em)>)[^>]*>/i.test(t.de + t.en)));
+    check(`Schritt ${i + 1}: Ziel, Titel und Text de+en`, s.target && s.title.de && s.title.en && texts.every((x) => x.de && x.en));
+    check(`Schritt ${i + 1}: höchstens 2 Sätze`, [s.text, s.fallback?.text].filter(Boolean).every((x) => sentences(x.de) <= 2 && sentences(x.en) <= 2));
+    check(`Schritt ${i + 1}: nur erlaubte Tags`, texts.every((x) => !/<(?!\/?(kbd|b|strong|em)>)[^>]*>/i.test(x.de + x.en)));
   }
+}
+{
+  const c = JSON.parse(readFileSync(new URL('../../portal/whatsnew/0.3.8.json', import.meta.url), 'utf8'));
+  check('0.3.8: erster Schritt ist die Sprachwahl', c.steps[0].target === '#lang-toggle'
+    && c.steps[0].title.de === 'Fundus spricht jetzt Englisch' && c.steps[0].title.en === 'Fundus now speaks English');
 }
 
 console.log(`\n${passed} ok, ${failed} fehlgeschlagen`);

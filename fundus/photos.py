@@ -42,7 +42,8 @@ from datetime import datetime
 from pathlib import Path
 
 import fundus.log
-from fundus import config as _config, llm as _llmcfg
+from fundus import config as _config, i18n, llm as _llmcfg
+from fundus.i18n import UserError, UserLookupError, UserPermissionError, UserRuntimeError
 from fundus.store import Store, slug as _slug
 
 log = fundus.log.get(__name__)
@@ -69,60 +70,43 @@ PURPOSES = ("external", "teaching", "internal", "all")
 AUDIO = ("none", "ambient", "speech", "unknown")
 MEDIA = ("photo", "video")
 
-# Controlled dimensions: slug -> (German, English). The LLM picks from these; anything else becomes a free keyword.
+
+class FileNotFoundUserError(i18n.CodedError, FileNotFoundError):
+    """A FileNotFoundError with a stable code (0.3.8): the text comes from fundus/locales in the active language."""
+
+    def __init__(self, code: str, **vars):
+        self._init_coded(code, vars)
+        FileNotFoundError.__init__(self, self.text())
+
+
+# Controlled dimensions: slug -> value slugs (the LLM picks from these; anything else becomes a free keyword).
+# Labels for people live in fundus/locales: photos.dim.<dim> and photos.dim.<dim>.<value> ('-' in a slug becomes
+# '_' in the code) – see label() and dims().
 DIMS: dict[str, dict] = {
-    "setting": {"label": "Umgebung", "values": {
-        "hospital-ward": ("Spitalstation", "hospital ward"), "clinic": ("Praxis, Ambulatorium", "clinic, outpatient"),
-        "operating-room": ("Operationssaal", "operating room"), "care-home": ("Pflegeheim", "care home"),
-        "home": ("Wohnung, Zuhause", "home"), "office": ("Büro", "office"), "factory-floor": ("Werkhalle, Produktion", "factory floor"),
-        "lab": ("Labor, Werkstatt", "lab, workshop"), "warehouse": ("Lager, Logistik", "warehouse, logistics"),
-        "retail-store": ("Laden", "retail store"), "showroom": ("Showroom, Autohaus", "showroom, dealership"),
-        "hospitality": ("Restaurant, Hotel, Küche", "restaurant, hotel, kitchen"), "public-space": ("Öffentlicher Raum", "public space"),
-        "vehicle": ("Fahrzeug, Verkehr", "vehicle, transport"), "classroom": ("Hörsaal, Schulzimmer", "classroom, lecture hall"),
-        "workshop-room": ("Workshop-Raum, Kreativraum", "workshop room, studio"), "outdoor": ("Draussen, Feld", "outdoors, field"),
-        "farm": ("Landwirtschaft", "farm"), "event": ("Veranstaltung, Messe", "event, fair")}},
-    "activity": {"label": "Tätigkeit", "values": {
-        "observation": ("Beobachtung", "observation"), "interview": ("Interview, Gespräch", "interview, conversation"),
-        "workshop": ("Workshop", "workshop"), "co-creation": ("Co-Creation", "co-creation"), "prototyping": ("Prototypenbau", "prototyping"),
-        "user-test": ("Test mit Nutzenden", "user test"), "presentation": ("Präsentation", "presentation"),
-        "routine-work": ("Arbeitsalltag", "routine work"), "workaround": ("Workaround, Behelfslösung", "workaround"),
-        "collaboration": ("Zusammenarbeit", "collaboration"), "waiting": ("Warten", "waiting"), "handover": ("Übergabe", "handover"),
-        "documentation": ("Dokumentation, Schreibarbeit", "documentation, paperwork"), "training": ("Schulung, Lernen", "training, learning"),
-        "purchase": ("Kauf, Beratung", "purchase, advice"), "care": ("Pflege, Behandlung", "care, treatment"),
-        "maintenance": ("Wartung, Reparatur", "maintenance, repair"), "sorting-clustering": ("Sortieren, Clustern", "sorting, clustering")}},
-    "role": {"label": "Rollen", "values": {
-        "patient": ("Patient:in", "patient"), "relative": ("Angehörige", "relative"), "nurse": ("Pflegende", "nurse"),
-        "physician": ("Ärztin, Arzt", "physician"), "therapist": ("Therapeut:in", "therapist"), "worker": ("Mitarbeitende", "worker, employee"),
-        "technician": ("Techniker:in", "technician"), "engineer": ("Ingenieur:in", "engineer"), "manager": ("Führungskraft", "manager"),
-        "customer": ("Kund:in", "customer"), "sales-staff": ("Verkauf, Beratung", "sales staff"), "student": ("Studierende", "student"),
-        "researcher": ("Forschende", "researcher"), "designer": ("Designer:in", "designer"), "facilitator": ("Moderation", "facilitator"),
-        "citizen": ("Bürger:in, Passant:in", "citizen, passer-by"), "child": ("Kind", "child"), "senior": ("ältere Person", "older person")}},
-    "artefact": {"label": "Artefakte", "values": {
-        "post-its": ("Post-its", "sticky notes"), "whiteboard": ("Whiteboard, Flipchart", "whiteboard, flip chart"),
-        "prototype": ("Prototyp", "prototype"), "paper-prototype": ("Papierprototyp", "paper prototype"),
-        "persona": ("Persona", "persona"), "journey-map": ("Journey Map", "journey map"), "sketch": ("Skizze", "sketch"),
-        "form": ("Formular, Papier", "form, paperwork"), "screen": ("Bildschirm, Software", "screen, software"),
-        "smartphone": ("Smartphone, Tablet", "smartphone, tablet"), "machine": ("Maschine, Anlage", "machine"),
-        "tool": ("Werkzeug", "tool"), "medical-device": ("Medizingerät", "medical device"), "product": ("Produkt", "product"),
-        "packaging": ("Verpackung", "packaging"), "signage": ("Beschilderung, Aushang", "signage, notice"),
-        "workaround-object": ("Behelfsobjekt", "improvised object"), "vehicle": ("Fahrzeug", "vehicle"),
-        "furniture": ("Möbel, Raum", "furniture, space"), "lego-model": ("Lego, Modell", "Lego, model")}},
-    "phase": {"label": "HCD-Phase", "values": {
-        "understand": ("Verstehen", "understand / empathise"), "define": ("Definieren", "define"), "ideate": ("Ideen finden", "ideate"),
-        "prototype": ("Prototyp", "prototype"), "test": ("Testen", "test"), "implement": ("Umsetzen", "implement")}},
-    "method": {"label": "Methode", "values": {
-        "contextual-inquiry": ("Contextual Inquiry", "contextual inquiry"), "shadowing": ("Shadowing", "shadowing"),
-        "interview": ("Interview", "interview"), "co-creation": ("Co-Creation", "co-creation"), "design-workshop": ("Design-Workshop", "design workshop"),
-        "usability-test": ("Usability-Test", "usability test"), "diary-study": ("Tagebuchstudie", "diary study"),
-        "cultural-probe": ("Cultural Probe", "cultural probe"), "service-safari": ("Service Safari", "service safari"),
-        "bodystorming": ("Bodystorming", "bodystorming"), "role-play": ("Rollenspiel", "role play"), "card-sorting": ("Card Sorting", "card sorting"),
-        "brainstorming": ("Brainstorming", "brainstorming"), "storyboard": ("Storyboard", "storyboard")}},
-    "mood": {"label": "Stimmung", "values": {
-        "focused": ("konzentriert", "focused"), "improvised": ("improvisiert", "improvised"), "crowded": ("beengt, voll", "crowded"),
-        "calm": ("ruhig", "calm"), "stressful": ("hektisch, belastend", "stressful"), "collaborative": ("kollaborativ", "collaborative"),
-        "playful": ("spielerisch", "playful"), "tired": ("erschöpft", "tired"), "frustrated": ("frustriert", "frustrated"),
-        "joyful": ("fröhlich", "joyful"), "formal": ("formell", "formal"), "informal": ("informell", "informal"),
-        "clinical": ("klinisch, steril", "clinical, sterile"), "messy": ("unordentlich", "messy")}},
+    "setting": {"label": i18n.lazy("photos.dim.setting"), "values": (
+        "hospital-ward", "clinic", "operating-room", "care-home", "home", "office", "factory-floor", "lab", "warehouse",
+        "retail-store", "showroom", "hospitality", "public-space", "vehicle", "classroom", "workshop-room", "outdoor",
+        "farm", "event")},
+    "activity": {"label": i18n.lazy("photos.dim.activity"), "values": (
+        "observation", "interview", "workshop", "co-creation", "prototyping", "user-test", "presentation",
+        "routine-work", "workaround", "collaboration", "waiting", "handover", "documentation", "training", "purchase",
+        "care", "maintenance", "sorting-clustering")},
+    "role": {"label": i18n.lazy("photos.dim.role"), "values": (
+        "patient", "relative", "nurse", "physician", "therapist", "worker", "technician", "engineer", "manager",
+        "customer", "sales-staff", "student", "researcher", "designer", "facilitator", "citizen", "child", "senior")},
+    "artefact": {"label": i18n.lazy("photos.dim.artefact"), "values": (
+        "post-its", "whiteboard", "prototype", "paper-prototype", "persona", "journey-map", "sketch", "form", "screen",
+        "smartphone", "machine", "tool", "medical-device", "product", "packaging", "signage", "workaround-object",
+        "vehicle", "furniture", "lego-model")},
+    "phase": {"label": i18n.lazy("photos.dim.phase"), "values": (
+        "understand", "define", "ideate", "prototype", "test", "implement")},
+    "method": {"label": i18n.lazy("photos.dim.method"), "values": (
+        "contextual-inquiry", "shadowing", "interview", "co-creation", "design-workshop", "usability-test",
+        "diary-study", "cultural-probe", "service-safari", "bodystorming", "role-play", "card-sorting", "brainstorming",
+        "storyboard")},
+    "mood": {"label": i18n.lazy("photos.dim.mood"), "values": (
+        "focused", "improvised", "crowded", "calm", "stressful", "collaborative", "playful", "tired", "frustrated",
+        "joyful", "formal", "informal", "clinical", "messy")},
 }
 OPEN_DIMS = ("industry", "region", "keyword")   # Fundus vocabulary (industry, region) and free keywords
 ALL_DIMS = tuple(DIMS) + OPEN_DIMS
@@ -160,7 +144,7 @@ def resolve_file(store: Store, name: str) -> tuple[Path, str, str]:
     """Requested file name -> (path, content type, download name or ''). Hash names only; the photo must exist."""
     m = FILE_RE.fullmatch(name or "")
     if not m:
-        raise ValueError("bad file name (expected <sha256>.thumb.jpg|view.jpg|slide.jpg|orig.<ext>)")
+        raise UserError("photos.bad_file_name")
     if m.group(1):
         sha, part = m.group(1), f"{m.group(2)}.jpg"
         row = store.db.execute("SELECT id, orig_name FROM photo WHERE sha = ?", (sha,)).fetchone()
@@ -179,12 +163,12 @@ def resolve_file(store: Store, name: str) -> tuple[Path, str, str]:
                  "mp4": "video/mp4", "m4v": "video/mp4", "mov": "video/quicktime", "webm": "video/webm"}.get(ext, "application/octet-stream")
         dl = f"{Path(row['orig_name']).stem if row and row['orig_name'] else sha[:12]}.{ext}" if row else ""
     if not row:
-        raise LookupError("not found")
+        raise UserLookupError("photos.not_found")
     p = file_path(store, sha, part)
     if part == "mute.mp4" and file_path(store, sha, "video.mp4").is_file():
         return p, ctype, dl                     # may not exist yet: ensure_mute() makes it
     if not p.is_file():
-        raise LookupError("not found")
+        raise UserLookupError("photos.not_found")
     return p, ctype, dl
 
 
@@ -305,7 +289,7 @@ def group_id(store: Store, ref: str | int | None, kind: str = "survey", create: 
     if isinstance(ref, int) or str(ref).isdigit():
         row = store.db.execute("SELECT id FROM photo_group WHERE id = ?", (int(ref),)).fetchone()
         if not row:
-            raise LookupError(f"photo group {ref} not found")
+            raise UserLookupError("photos.group_not_found", ref=ref)
         return row[0]
     if kind == "album" and "/" in str(ref).strip("/"):
         return folder_path_id(store, str(ref), create=create is not None)
@@ -317,7 +301,7 @@ def group_id(store: Store, ref: str | int | None, kind: str = "survey", create: 
     if row:
         return row[0]
     if create is None:
-        raise LookupError(f"photo group '{ref}' not found")
+        raise UserLookupError("photos.group_not_found_quoted", ref=ref)
     return create_group(store, kind, str(ref), **create)["id"]
 
 
@@ -333,16 +317,16 @@ def folder_path_id(store: Store, path: str, create: bool = False) -> int:
         elif create:
             parent = create_group(store, "album", part, parent_id=parent)["id"]
         else:
-            raise LookupError(f"folder '{path}' not found (missing: '{part}')")
+            raise UserLookupError("photos.folder_not_found", path=path, part=part)
     if parent is None:
-        raise ValueError("empty folder path")
+        raise UserError("photos.empty_folder_path")
     return parent
 
 
 def _group(store: Store, gid: int):
     row = store.db.execute("SELECT * FROM photo_group WHERE id = ?", (int(gid),)).fetchone()
     if not row:
-        raise LookupError(f"photo group {gid} not found")
+        raise UserLookupError("photos.group_not_found", ref=gid)
     return row
 
 
@@ -385,16 +369,16 @@ def create_group(store: Store, kind: str, title: str, project: str | None = None
                  _received: dict | None = None) -> dict:
     """New survey or folder (kind 'album'); parent_id nests a folder below another one."""
     if kind not in GROUP_KINDS:
-        raise ValueError("kind must be 'survey' (field study / import) or 'album' (folder)")
+        raise UserError("photos.kind_survey_album")
     title = (title or "").strip()
     if not title:
-        raise ValueError("a group needs a title")
+        raise UserError("photos.group_title")
     if parent_id not in (None, ""):
         if kind != "album":
-            raise ValueError("only folders (albums) can be nested")
+            raise UserError("photos.only_folders_nest")
         par = _group(store, int(parent_id)) if _received else _writable(store, int(parent_id))
         if par["kind"] != "album":
-            raise ValueError("a folder can only lie inside another folder, not in a survey")
+            raise UserError("photos.folder_in_folder_not_survey")
         parent_id = par["id"]
     else:
         parent_id = None
@@ -417,24 +401,24 @@ def update_group(store: Store, gid: int, **changes) -> dict:
     row = _writable(store, gid)
     allowed = {k: v for k, v in changes.items() if k in ("title", "project", "period", "place", "description", "kind", "parent_id")}
     if "kind" in allowed and allowed["kind"] not in GROUP_KINDS:
-        raise ValueError("kind must be survey or album")
+        raise UserError("photos.kind_short")
     if "title" in allowed and not (allowed["title"] or "").strip():
-        raise ValueError("a group needs a title")
+        raise UserError("photos.group_title")
     if "parent_id" in allowed:
         par = allowed["parent_id"]
         if par in (None, "", 0, "0"):
             allowed["parent_id"] = None
         else:
             if (allowed.get("kind") or row["kind"]) != "album":
-                raise ValueError("only folders (albums) can be nested")
+                raise UserError("photos.only_folders_nest")
             p = _writable(store, int(par))
             if p["kind"] != "album":
-                raise ValueError("a folder can only lie inside another folder")
+                raise UserError("photos.folder_in_folder")
             if p["id"] in subtree_ids(store, row["id"]):
-                raise ValueError("a folder cannot be moved into itself or one of its subfolders")
+                raise UserError("photos.folder_into_itself")
             allowed["parent_id"] = p["id"]
     if allowed.get("kind") == "survey" and store.db.execute("SELECT 1 FROM photo_group WHERE parent_id = ?", (row["id"],)).fetchone():
-        raise ValueError("a folder with subfolders cannot become a survey")
+        raise UserError("photos.folder_with_subfolders")
     if allowed:
         store.db.execute(f"UPDATE photo_group SET {', '.join(f'{k} = ?' for k in allowed)} WHERE id = ?", (*allowed.values(), gid))
         store.db.commit()
@@ -485,7 +469,7 @@ def groups(store: Store, gid: int | None = None) -> list[dict]:
     rows = store.db.execute(q + (" WHERE g.id = ?" if gid else " ORDER BY g.kind DESC, g.title COLLATE NOCASE"),
                             (gid,) if gid else ()).fetchall()
     if gid and not rows:
-        raise LookupError(f"photo group {gid} not found")
+        raise UserLookupError("photos.group_not_found", ref=gid)
     shares: dict[int, list] = {}
     for r in store.db.execute("SELECT id, group_id, recipients, purpose, last_sent_at, last_error FROM media_share WHERE state = 'active'"):
         shares.setdefault(r["group_id"], []).append({"id": r["id"], "recipients": json.loads(r["recipients"] or "[]"),
@@ -575,7 +559,7 @@ def _collect(store: Store, paths: list[str | Path], recursive: bool = True) -> l
         elif p.is_file():
             files.append(p)
         else:
-            raise FileNotFoundError(f"not found: {p}")
+            raise FileNotFoundUserError("photos.path_not_found", path=p)
     from fundus.videos import VIDEO_EXT
     out = []
     for f in files:
@@ -598,7 +582,7 @@ def import_paths(store: Store, paths: list[str | Path], survey: str | None = Non
     .key, .pdf) contribute their embedded pictures (not icons/logos below 400 px; the LLM hides graphics that are not
     photos). title/note: for all new photos (e.g. where they come from). Returns counts and the new ids."""
     if consent not in CONSENT or usage not in USAGE:
-        raise ValueError(f"consent in {CONSENT}, usage in {USAGE}")
+        raise UserError("photos.consent_usage", consent=CONSENT, usage=USAGE)
     from fundus.videos import VIDEO_EXT
     files = _collect(store, paths, recursive)
     shots: dict[tuple[str, str], dict] = {}
@@ -640,7 +624,7 @@ def import_paths(store: Store, paths: list[str | Path], survey: str | None = Non
 
 def _import_one(store: Store, main: Path, raw: Path | None, **meta) -> tuple[int, bool]:
     if main.stat().st_size > MAX_FILE_BYTES:
-        raise ValueError(f"file larger than {MAX_FILE_BYTES // 2**20} MB")
+        raise UserError("photos.file_too_large", mb=MAX_FILE_BYTES // 2**20)
     data = main.read_bytes()
     sha = hashlib.sha256(data).hexdigest()
     row = store.db.execute("SELECT id FROM photo WHERE sha = ? OR raw_sha = ?", (sha, sha)).fetchone()
@@ -679,9 +663,9 @@ def _import_video(store: Store, main: Path, **meta) -> tuple[int, bool]:
     """One video: original, playable copy, poster JPEGs and contact sheet; probe data into the row."""
     from fundus import videos
     if not videos.available():
-        raise RuntimeError("ffmpeg/ffprobe not installed (needed for videos)")
+        raise UserRuntimeError("photos.no_ffmpeg")
     if main.stat().st_size > videos.MAX_VIDEO_BYTES:
-        raise ValueError(f"video larger than {videos.MAX_VIDEO_BYTES // 2**30} GB")
+        raise UserError("photos.video_too_large", gb=videos.MAX_VIDEO_BYTES // 2**30)
     sha = videos.sha_file(main)
     row = store.db.execute("SELECT id, removed_at FROM photo WHERE sha = ?", (sha,)).fetchone()
     if row:
@@ -832,7 +816,7 @@ def annotate_one(store: Store, pid: int, llm=None) -> dict:
     """Annotate one photo with the vision LLM. The LLM call runs without holding anything; writing is one short step."""
     p = store.db.execute("SELECT * FROM photo WHERE id = ?", (pid,)).fetchone()
     if not p:
-        raise LookupError(f"photo {pid} not found")
+        raise UserLookupError("photos.photo_not_found", ref=pid)
     from PIL import Image
     is_video = p["media"] == "video"
     with Image.open(file_path(store, p["sha"], "sheet.jpg" if is_video else "view.jpg")) as im:
@@ -845,7 +829,7 @@ def annotate_one(store: Store, pid: int, llm=None) -> dict:
     try:
         ans = llm.describe(prompt, jpeg)
         if not isinstance(ans, dict):
-            raise ValueError("answer is not a JSON object")
+            raise UserError("photos.answer_not_object")
     except Exception as e:
         store.db.execute("UPDATE photo SET status = CASE WHEN status = 'new' THEN 'failed' ELSE status END, error = ?,"
                          " updated_at = CURRENT_TIMESTAMP WHERE id = ?", (f"{type(e).__name__}: {e}"[:300], pid))
@@ -951,15 +935,18 @@ def _tag_rows(store: Store, ids: list[int]) -> dict[int, list]:
     return out
 
 
-def label(dim: str, value: str, lang: str = "de") -> str:
+def label(dim: str, value: str, lang: str | None = None) -> str:
+    """Label of a keyword: controlled values from fundus/locales in `lang` (default: the request's language, German outside
+    a request); other values as written, hyphens as spaces."""
     spec = DIMS.get(dim)
     if spec and value in spec["values"]:
-        return spec["values"][value][0 if lang == "de" else 1]
+        return i18n.tr(f"photos.dim.{dim}.{value.replace('-', '_')}", lang)
     return value.replace("-", " ")
 
 
 def photo_text(store: Store, p, tags: list) -> str:
     """Text for search and embedding: title, note, captions, interpretation, keywords (both languages), groups."""
+    # both languages on purpose: the search and embedding text must not depend on the language of a request
     words = [label(t["dim"], t["value"], "en") + " / " + label(t["dim"], t["value"], "de")
              for t in tags if t["state"] != "rejected"]
     grp = [r[0] for r in store.db.execute("SELECT g.title FROM photo_group g JOIN photo_group_item i ON i.group_id = g.id "
@@ -1032,7 +1019,7 @@ def _semantic(store: Store, text: str, embedder=None) -> dict[int, float]:
 def cleared_sql(purpose: str) -> str:
     """SQL condition on photo p: may a session use the photo for this purpose?"""
     if purpose not in PURPOSES:
-        raise ValueError(f"purpose in {PURPOSES}")
+        raise UserError("photos.purpose", purposes=PURPOSES)
     if purpose == "all":
         return "1"
     people_ok = "(p.consent = 'yes' OR p.faces = 'no')"
@@ -1065,8 +1052,17 @@ def clearance(p) -> str:
 
 
 # ------------------------------------------------------------------ listing, search, detail
+def _caption(p) -> str | None:
+    """The caption in the language of the request (portal), then the fallback chain; German outside a request."""
+    for lang in dict.fromkeys((i18n.current_lang(), *i18n.FALLBACK)):
+        v = p[f"caption_{lang}"] if f"caption_{lang}" in p.keys() else None
+        if v:
+            return v
+    return None
+
+
 def _summary(store: Store, p, tags: list, detail: bool = False) -> dict:
-    out = {"id": p["id"], "ref": ref_of(p), "title": p["title"], "caption": p["caption_de"] or p["caption_en"],
+    out = {"id": p["id"], "ref": ref_of(p), "title": p["title"], "caption": _caption(p),
            "caption_en": p["caption_en"], "alt_en": p["alt_en"], "taken_at": p["taken_at"], "width": p["width"],
            "height": p["height"], "orientation": p["orientation"], "people_count": p["people_count"], "faces": p["faces"],
            "consent": p["consent"], "usage": p["usage"], "cleared_for": clearance(p), "status": p["status"],
@@ -1119,13 +1115,13 @@ def _filter_sql(dims: dict | None, group: int | None, status: str | None, purpos
         where.append("p.media = ?")
         args.append(media)
     elif media not in (None, "", "all"):
-        raise ValueError("media: photo | video | all")
+        raise UserError("photos.media")
     for d, vals in (dims or {}).items():
         vals = [vals] if isinstance(vals, str) else list(vals or [])
         if not vals:
             continue
         if d not in ALL_DIMS:
-            raise ValueError(f"unknown dimension '{d}' ({', '.join(ALL_DIMS)})")
+            raise UserError("photos.unknown_dim", dim=d, dims=', '.join(ALL_DIMS))
         where.append(f"EXISTS (SELECT 1 FROM photo_tag t WHERE t.photo_id = p.id AND t.dim = ? AND t.state != 'rejected' "
                      f"AND t.value IN ({','.join('?' * len(vals))}))")
         args += [d, *[_norm_value(v) for v in vals]]
@@ -1219,7 +1215,7 @@ def _row(store: Store, ref) -> "sqlite3.Row":
     row = store.db.execute("SELECT * FROM photo WHERE id = ?", (int(m.group(1)),)).fetchone() if m else \
         store.db.execute("SELECT * FROM photo WHERE sha = ?", (s,)).fetchone()
     if not row:
-        raise LookupError(f"photo {ref} not found")
+        raise UserLookupError("photos.photo_not_found", ref=ref)
     return row
 
 
@@ -1248,20 +1244,19 @@ def update(store: Store, ref, changes: dict, _sender: bool = False) -> dict:
     ch = {k: (v.strip() if isinstance(v, str) else v) or None for k, v in changes.items() if k in EDITABLE}
     bad = set(changes) - EDITABLE
     if bad:
-        raise ValueError(f"cannot change {sorted(bad)} (editable: {sorted(EDITABLE)})")
+        raise UserError("photos.not_editable", fields=sorted(bad), editable=sorted(EDITABLE))
     if "audio" in ch and p["media"] != "video":
-        raise ValueError("audio is a video field")
+        raise UserError("photos.audio_video_only")
     for k, allowed in (("consent", CONSENT), ("usage", USAGE), ("faces", FACES), ("sharing", ("private", "team")), ("audio", AUDIO)):
         if k in ch:
             if ch[k] not in allowed:
-                raise ValueError(f"{k} must be one of {allowed}")
+                raise UserError("photos.field_values", field=k, allowed=allowed)
     if p["received_from"] and not _sender:
         wider = [k for k in RESTRICT if k in ch and ch[k] != p[k] and narrower(k, ch[k], p[k]) == p[k]]
         if wider:
-            raise PermissionError(f"Rechte von {p['received_from']} (über Fundus Cloud erhalten) lassen sich nur einschränken, "
-                                  f"nicht erweitern: {', '.join(wider)}")
+            raise UserPermissionError("photos.rights_narrow_only", sender=p['received_from'], fields=', '.join(wider))
         if "credit" in ch and ch["credit"] != p["credit"]:
-            raise PermissionError("Der Bildnachweis eines erhaltenen Bildes kommt vom Absender und bleibt.")
+            raise UserPermissionError("photos.credit_fixed")
     if not ch:
         return get(store, p["id"])
     with store.db:
@@ -1286,10 +1281,10 @@ def _tag_pairs(items) -> list[tuple[str, str]]:
         elif isinstance(it, str) and ":" in it:
             d, v = it.split(":", 1)
         else:
-            raise ValueError(f"tag '{it}': give {{dim, value}} or 'dim:value'")
+            raise UserError("photos.tag_format", tag=it)
         d, v = str(d).strip(), _norm_value(v)
         if d not in ALL_DIMS:
-            raise ValueError(f"unknown dimension '{d}' ({', '.join(ALL_DIMS)})")
+            raise UserError("photos.unknown_dim", dim=d, dims=', '.join(ALL_DIMS))
         if v:
             out.append((d, v))
     return out
@@ -1303,7 +1298,7 @@ def set_tags(store: Store, ids, add=None, confirm=None, reject=None, remove=None
     add_p = _tag_pairs(add)
     for d, v in add_p:
         if d in ("industry", "region") and (d, v) not in known:
-            raise ValueError(f"{d} '{v}' is not in the Fundus vocabulary (fundus_vocab)")
+            raise UserError("photos.not_in_vocab", dim=d, value=v)
     with store.db:
         for pid in ids:
             for d, v in add_p:
@@ -1373,15 +1368,16 @@ def dims(store: Store) -> dict:
     for r in store.db.execute("SELECT t.dim, t.value, COUNT(*) FROM photo_tag t JOIN photo p ON p.id = t.photo_id "
                               "WHERE t.state != 'rejected' AND p.removed_at IS NULL GROUP BY t.dim, t.value"):
         counts[(r[0], r[1])] = r[2]
-    out = {d: {"label": spec["label"], "values": [{"value": v, "label": de, "en": en, "n": counts.get((d, v), 0)}
-                                                  for v, (de, en) in spec["values"].items()]} for d, spec in DIMS.items()}
+    out = {d: {"label": str(spec["label"]), "values": [{"value": v, "label": label(d, v), "en": label(d, v, "en"),
+                                                       "n": counts.get((d, v), 0)} for v in spec["values"]]}
+           for d, spec in DIMS.items()}
     vlabels = {(r["facet"], r["value"]): r["label"] for r in store.db.execute(
         "SELECT facet, value, label FROM vocab WHERE facet IN ('industry','region')")}
-    for d, lab in (("industry", "Branche"), ("region", "Region")):
+    for d, lab in (("industry", i18n.tr("photos.dim.industry")), ("region", i18n.tr("photos.dim.region"))):
         vals = sorted({v for (f, v) in vlabels if f == d})
         out[d] = {"label": lab, "open": True, "values": [{"value": v, "label": vlabels[(d, v)] or v, "n": counts.get((d, v), 0)}
                                                           for v in vals if counts.get((d, v)) or d == "industry"]}
-    out["keyword"] = {"label": "Schlagworte", "open": True, "values": sorted(
+    out["keyword"] = {"label": i18n.tr("photos.dim.keyword"), "open": True, "values": sorted(
         [{"value": v, "label": v.replace("-", " "), "n": n} for (d, v), n in counts.items() if d == "keyword"],
         key=lambda x: (-x["n"], x["value"]))}
     return out

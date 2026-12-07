@@ -6,20 +6,20 @@
  * Reihen ohne Werte: Löschen | Behalten. Widersprüche: Als umstritten markieren | Ignorieren.
  * Daten: GET /api/cleanup?view=candidates&class=…&state=…; POST /api/cleanup {action:'decide', ids, decision, keep}.
  */
+// i18n: done
 import { el, pageHead, emptyNote, segmented, mark } from '../lib/dom.js';
 import * as fmt from '../lib/fmt.js';
+import { t } from '../lib/i18n.js';
 
 const arr = (v) => (Array.isArray(v) ? v : []);
-const KIND = { observation: 'Datenpunkt', document: 'Dokument', publisher: 'Herausgeber', series: 'Reihe', quote: 'Zitat',
-  practice: 'Praxisbeispiel', fact: 'Fakt', forecast: 'Prognose', study: 'Studie' };
-const FIELD = { metric: 'Kennzahl', value: 'Wert', value_text: 'Wert (Text)', unit: 'Einheit', period: 'Zeitraum', geo: 'Region',
-  category: 'Kategorie', population: 'Grundgesamtheit', status: 'Prüfstand', series_id: 'Reihe', title: 'Titel', url: 'URL',
-  publisher_id: 'Herausgeber', published: 'Erschienen', doi: 'DOI', kind: 'Art', name: 'Name', type: 'Typ', country: 'Land',
-  frequency: 'Rhythmus', text: 'Text', speaker: 'Sprecher', organisation: 'Organisation', what: 'Was', statement: 'Aussage',
-  target_period: 'Zieljahr', finding: 'Befund' };
-const STATUS_DE = { verified: 'geprüft', unverified: 'ungeprüft', disputed: 'umstritten', retracted: 'zurückgezogen' };
-const TABS = [{ value: 'probable', label: 'Wahrscheinliche Dubletten' }, { value: 'contradiction', label: 'Widersprüche' },
-  { value: 'later', label: 'Später' }, { value: 'rejected', label: 'Keine Dublette' }];
+const KIND = { observation: t('datenarchiv.kind.observation'), document: t('datenarchiv.kind.document'), publisher: t('datenarchiv.kind.publisher'), series: t('datenarchiv.kind.series'), quote: t('common.kind.quote'),
+  practice: t('datenarchiv.kind.practice'), fact: t('common.kind.fact'), forecast: t('common.kind.forecast'), study: t('common.kind.study') };
+const FIELD = Object.fromEntries(['metric', 'value', 'value_text', 'unit', 'period', 'geo', 'category', 'population', 'status', 'series_id',
+  'title', 'url', 'publisher_id', 'published', 'doi', 'kind', 'name', 'type', 'country', 'frequency', 'text', 'speaker', 'organisation',
+  'what', 'statement', 'target_period', 'finding'].map((k) => [k, t(`datenarchiv.field.${k}`)]));
+const STATUS_DE = { verified: t('datenarchiv.status.verified'), unverified: t('datenarchiv.status.unverified'), disputed: t('datenarchiv.status.disputed'), retracted: t('datenarchiv.status.retracted') };
+const TABS = [{ value: 'probable', label: t('datenarchiv.quality.tab_probable') }, { value: 'contradiction', label: t('datenarchiv.quality.tab_contradiction') },
+  { value: 'later', label: t('datenarchiv.quality.later') }, { value: 'rejected', label: t('datenarchiv.quality.not_duplicate') }];
 
 async function api(body) {
   const r = await fetch('/api/cleanup', body === undefined ? { cache: 'no-store' }
@@ -34,24 +34,24 @@ export function render(root, ctx) {
   let tab = new URLSearchParams(location.hash.split('?')[1] ?? '').get('t') || 'probable';
   const list = el('div.dq-list');
   const info = el('p.small.muted');
-  const tabs = segmented(TABS, tab, (v) => { tab = v; history.replaceState(null, '', `#datenqualitaet?t=${v}`); load(); }, 'Auswahl');
-  root.append(pageHead({ title: 'Datenqualität', accent: 'Datenqualität',
-    lede: 'Befunde des Aufräumens, über die du entscheidest. Sichere Korrekturen (Schreibvarianten, eindeutige Dubletten) laufen gesammelt aus der Fundus-Statistik. Zusammengeführte Datensätze leben unter der Kennung des behaltenen weiter; Folien behalten ihre Belege.',
-    tools: [el('a.btn', { href: '#statistik' }, '← Fundus-Statistik')] }));
+  const tabs = segmented(TABS, tab, (v) => { tab = v; history.replaceState(null, '', `#datenqualitaet?t=${v}`); load(); }, t('common.label.choice'));
+  root.append(pageHead({ title: t('datenarchiv.quality.title'), accent: t('datenarchiv.quality.title'),
+    lede: t('datenarchiv.quality.lede'),
+    tools: [el('a.btn', { href: '#statistik' }, t('datenarchiv.quality.back_stats'))] }));
   root.append(el('div.row.dq-bar', tabs.el, info), list);
 
   async function load() {
-    info.textContent = 'Lade …';
+    info.textContent = t('datenarchiv.quality.loading');
     const p = new URLSearchParams({ view: 'candidates', limit: '100' });
     if (tab === 'later' || tab === 'rejected') p.set('state', tab); else { p.set('class', tab); p.set('state', 'open'); }
     try {
       const r = await fetch(`/api/cleanup?${p}`, { cache: 'no-store' }).then((x) => x.json());
       if (!alive) return;
       if (r.error) throw new Error(r.error);
-      info.textContent = `${fmt.int(r.total)} Befunde${r.total > arr(r.items).length ? ` (die ersten ${arr(r.items).length})` : ''}`;
+      info.textContent = t('datenarchiv.quality.count', { n: fmt.int(r.total), count: r.total, first: r.total > arr(r.items).length ? t('datenarchiv.quality.count_first', { n: arr(r.items).length }) : '' });
       list.replaceChildren(...(arr(r.items).length ? arr(r.items).map(group)
-        : [emptyNote(tab === 'probable' ? 'Keine offenen Vorschläge – alles entschieden.' : tab === 'contradiction' ? 'Keine Widersprüche.' : 'Nichts hier.')]));
-    } catch (e) { info.textContent = `Nicht ladbar: ${e.message}`; }
+        : [emptyNote(tab === 'probable' ? t('datenarchiv.quality.empty_probable') : tab === 'contradiction' ? t('datenarchiv.quality.empty_contradiction') : t('datenarchiv.quality.empty_other'))]));
+    } catch (e) { info.textContent = t('common.error.not_loadable', { msg: e.message }); }
   }
 
   async function decide(g, decision, keep, box) {
@@ -59,10 +59,10 @@ export function render(root, ctx) {
     try {
       const r = await api({ action: 'decide', ids: [g.id], decision, keep });
       if (r.job) await waitJob();
-      ctx.toast({ merge: 'Zusammengeführt.', delete: 'Gelöscht.', dispute: 'Als umstritten markiert.', reject: 'Gemerkt: keine Dublette.', later: 'Auf später gelegt.', reopen: 'Wieder offen.' }[decision] ?? 'Erledigt.');
+      ctx.toast({ merge: t('datenarchiv.toast.merged'), delete: t('datenarchiv.toast.deleted'), dispute: t('datenarchiv.toast.disputed'), reject: t('datenarchiv.toast.rejected'), later: t('datenarchiv.toast.later'), reopen: t('datenarchiv.toast.reopened') }[decision] ?? t('datenarchiv.toast.done'));
       box.remove();
       if (!list.children.length) load();
-    } catch (e) { box.classList.remove('dq-group--busy'); ctx.toast(`Nicht ausgeführt: ${e.message}`, 6000); }
+    } catch (e) { box.classList.remove('dq-group--busy'); ctx.toast(t('datenarchiv.toast.not_done', { msg: e.message }), 6000); }
   }
   async function waitJob() {
     for (;;) {
@@ -80,7 +80,7 @@ export function render(root, ctx) {
     const recs = arr(g.records);
     let keep = g.keep;
     const head = el('div.dq-head', el('span.badge', KIND[g.kind] ?? g.kind), el('strong', g.reason),
-      g.class === 'contradiction' && g.detail?.values ? el('span.small.muted', ` – Werte ${g.detail.values.map((v) => fmt.num1(v)).join(' / ')} ${g.detail.unit ?? ''}`) : null);
+      g.class === 'contradiction' && g.detail?.values ? el('span.small.muted', t('datenarchiv.quality.values', { values: g.detail.values.map((v) => fmt.num1(v)).join(' / '), unit: g.detail.unit ?? '' })) : null);
     const fields = [...new Set(recs.flatMap((r) => Object.keys(r).filter((k) => FIELD[k])))];
     const radios = g.class === 'probable' && g.action !== 'delete' && recs.length > 1;
     const table = el('div.dq-table');
@@ -88,9 +88,9 @@ export function render(root, ctx) {
     table.append(el('span.dq-cell.dq-cell--h', ''), ...recs.map((r) => {
       const lab = el('span.dq-cell.dq-cell--h', `${KIND[g.kind] ?? g.kind} ${r.id}`);
       if (radios) {
-        const rb = el('input', { type: 'radio', name: `keep-${g.id}`, value: String(r.id), checked: String(r.id) === String(keep), 'aria-label': `${r.id} behalten` });
+        const rb = el('input', { type: 'radio', name: `keep-${g.id}`, value: String(r.id), checked: String(r.id) === String(keep), 'aria-label': t('datenarchiv.quality.keep_aria', { id: r.id }) });
         rb.addEventListener('change', () => { keep = String(r.id); });
-        lab.prepend(el('label.dq-keep', rb, ' behalten '));
+        lab.prepend(el('label.dq-keep', rb, t('datenarchiv.quality.keep_label')));
       }
       return lab;
     }));
@@ -106,24 +106,24 @@ export function render(root, ctx) {
     }
     const more = [];
     if (recs.some((r) => r.document)) {
-      table.append(el('span.dq-cell.dq-cell--k', 'Quelle'), ...recs.map((r) => el('span.dq-cell', { title: r.document?.title ?? '' },
+      table.append(el('span.dq-cell.dq-cell--k', t('datenarchiv.quality.source')), ...recs.map((r) => el('span.dq-cell', { title: r.document?.title ?? '' },
         r.document ? (r.document.url ? el('a', { href: r.document.url, target: '_blank', rel: 'noopener' }, r.document.title) : r.document.title) : '–')));
     }
     if (recs.some((r) => r.slides)) {
-      table.append(el('span.dq-cell.dq-cell--k', 'Auf Folien'), ...recs.map((r) => el('span.dq-cell', r.slides ? `${r.slides}` : '–')));
-      more.push(el('p.small.muted', mark('info'), ' Folien, die einen zusammengeführten Datensatz zeigen, verweisen danach auf den behaltenen.'));
+      table.append(el('span.dq-cell.dq-cell--k', t('datenarchiv.quality.on_slides')), ...recs.map((r) => el('span.dq-cell', r.slides ? `${r.slides}` : '–')));
+      more.push(el('p.small.muted', mark('info'), t('datenarchiv.quality.slides_note')));
     }
-    if (g.count > recs.length) more.push(el('p.small.muted', `… und ${g.count - recs.length} weitere`));
+    if (g.count > recs.length) more.push(el('p.small.muted', t('datenarchiv.quality.more', { n: g.count - recs.length })));
     const btn = (label, decision, primary) => {
       const b = el(primary ? 'button.btn.btn--primary' : 'button.btn', { type: 'button' }, label);
       b.addEventListener('click', () => decide(g, decision, decision === 'merge' ? keep : undefined, box));
       return b;
     };
     const actions = el('div.row.dq-actions');
-    if (g.state === 'rejected' || g.state === 'later') actions.append(btn('Wieder öffnen', 'reopen', true));
-    else if (g.class === 'contradiction') actions.append(btn('Als umstritten markieren', 'dispute', true), btn('Ignorieren', 'reject'), btn('Später', 'later'));
-    else if (g.action === 'delete') actions.append(btn('Löschen', 'delete', true), btn('Behalten', 'reject'), btn('Später', 'later'));
-    else actions.append(btn('Zusammenführen', 'merge', true), btn('Keine Dublette', 'reject'), btn('Später', 'later'));
+    if (g.state === 'rejected' || g.state === 'later') actions.append(btn(t('datenarchiv.quality.reopen'), 'reopen', true));
+    else if (g.class === 'contradiction') actions.append(btn(t('datenarchiv.quality.dispute'), 'dispute', true), btn(t('datenarchiv.quality.ignore'), 'reject'), btn(t('datenarchiv.quality.later'), 'later'));
+    else if (g.action === 'delete') actions.append(btn(t('common.action.delete'), 'delete', true), btn(t('datenarchiv.quality.keep'), 'reject'), btn(t('datenarchiv.quality.later'), 'later'));
+    else actions.append(btn(t('datenarchiv.quality.merge'), 'merge', true), btn(t('datenarchiv.quality.not_duplicate'), 'reject'), btn(t('datenarchiv.quality.later'), 'later'));
     box.append(head, el('div.dq-scroll', table), ...more, actions);
     return box;
   }

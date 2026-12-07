@@ -1,0 +1,27 @@
+// Texte, die das Portal ins review-kit reicht (strings-Optionen von notefield, draw, panel, toast; WP-I0). Die deutschen
+// Standardwerte stehen zusätzlich im Kit selbst (die Review-App reicht ihre eigenen Texte hinein). Verdrahtet in WP-I4.
+export default {
+  'kit.field.new_note': 'Neue Notiz',
+  'kit.field.edit_note': 'Notiz {n} bearbeiten',
+  'kit.field.error': 'Fehler',
+  'kit.field.suggestion': 'Anregung',
+  'kit.field.save': 'Speichern',
+  'kit.field.chars': 'Zeichen',
+  'kit.field.count': '{n} Zeichen',
+  'kit.field.draft_saving': 'Entwurf wird gespeichert…',
+  'kit.field.draft_saved': 'Entwurf gesichert {time}',
+  'kit.field.draft': 'Entwurf gespeichert',
+  'kit.chip.rect': 'Rahmen',
+  'kit.chip.ellipse': 'Kreis',
+  'kit.chip.arrow': 'Pfeil',
+  'kit.chip.pen': 'Stift',
+  'kit.chip.text': 'Text',
+  'kit.sketch.bar': 'Skizze',
+  'kit.sketch.done': 'Fertig',
+  'kit.sketch.discard': 'Verwerfen',
+  'kit.sketch.undo': 'Letzten Strich zurück',
+  'kit.panel.resize': 'Griff ziehen – Doppelklick für „Notizen gross“',
+  'kit.panel.handle_dock': 'Notizbereich unten: {h} px ({pct} %)',
+  'kit.panel.handle_side': 'Notizbereich Seite: {w} px ({pct} %)',
+  'kit.toast.undo': 'Rückgängig',
+};

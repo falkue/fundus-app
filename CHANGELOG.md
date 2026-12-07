@@ -3,6 +3,28 @@
 What changed in each public release of Fundus. Updating an existing installation: AGENTS.md, section 10 (back up,
 `git pull`, `pip install -e ".[render]"`, run `fundus stats` once – migrations are additive and automatic).
 
+## 0.3.8.2 – 7 December 2026
+
+### Portal in German and British English (0.3.8)
+- Language switch in the portal (sidebar); the choice is kept in a cookie and sent as `X-Fundus-Lang`. Without a
+  choice the browser language decides.
+- Every portal text and every server message the portal shows exists in both languages. Languages are data
+  (`portal/js/i18n/<lang>/`, `fundus/locales/<lang>.json`) with a fallback chain and CLDR plural rules, so further
+  languages need no code.
+- A guard in pytest (`tests/js/i18n_guard_test.mjs --strict`) fails on portal texts outside `t()` or without a
+  translation; `tools/server-messages.py --check` does the same for server messages.
+- MCP tools and the CLI answer as before; only portal requests are translated.
+
+### Hardening from the 0.3.8 security review (0.3.8.2)
+- Database errors reach the portal only as a generic message; SQL and paths go to the server log.
+- Translation placeholders accept plain `{name}` fields only.
+- A test forbids HTML sinks (`innerHTML`, `insertAdjacentHTML`, `srcdoc`, …) in the portal.
+
+### Earlier in 0.3.x
+- 0.3.7.3: a clear message when Fundus Cloud refuses the account data (update Fundus and connect again).
+- 0.3.7.1–0.3.7.2: security fixes; post-quantum keys stored under the password (format 2).
+- 0.3.5–0.3.7: shared projects over Fundus Cloud (end-to-end encrypted), self-review, server side of the iPhone app.
+
 ## 0.2.1 – 4 November 2026
 
 ### Research: a calmer, simpler view

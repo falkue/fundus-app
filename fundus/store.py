@@ -32,10 +32,24 @@ BAD_URL = re.compile(r"(?i)(javascript|data|vbscript):")   # executable link tar
 from fundus import config as _config
 from fundus import migrations
 from fundus import vocab
+from fundus import i18n
+from fundus.i18n import UserError
 from fundus.publisher_aliases import ALIASES
 from fundus.publisher_types import TYPES as PUBLISHER_TYPES
 from fundus.geo import COUNTRIES, canonical_geo, region_slug
 from fundus.units import conversion, normalise_unit
+
+
+class UserKeyError(i18n.CodedError, KeyError):
+    """KeyError with a message code (fundus.i18n): text in the request's language, else as written."""
+
+    def __init__(self, code: str, **vars):
+        self._init_coded(code, vars)
+        KeyError.__init__(self, self.text())
+
+    def __str__(self) -> str:          # like KeyError: the message quoted
+        return repr(self.text())
+
 
 SCHEMA_VERSION = "1"
 DEFAULT_DB = _config.default_db()   # $FUNDUS_DB, else data/fundus.sqlite in the checkout (fundus/config.py)
@@ -265,7 +279,7 @@ class Store:
     def add_vocab(self, facet: str, value: str, label: str, parent: str | None = None, description: str | None = None) -> str:
         value = slug(value)
         if parent and (facet, parent) not in self.vocab_values():
-            raise ValueError(f"unknown parent {facet}:{parent}")
+            raise UserError("store.unknown_parent", facet=facet, parent=parent)
         self.db.execute("INSERT OR IGNORE INTO vocab(facet, value, parent, label, description) VALUES (?,?,?,?,?)",
                         (facet, value, parent, label, description))
         self._vocab = None
@@ -299,7 +313,7 @@ class Store:
         if src == dst:
             return
         if not self.db.execute("SELECT 1 FROM publisher WHERE id = ?", (dst,)).fetchone():
-            raise KeyError(f"publisher {dst} not found")
+            raise UserKeyError("store.publisher_not_found", publisher=dst)
         row = self.db.execute("SELECT * FROM publisher WHERE id = ?", (src,)).fetchone()
         if row:
             self._fill("publisher", "id", dst, self.db.execute("SELECT * FROM publisher WHERE id = ?", (dst,)).fetchone(),
@@ -332,7 +346,7 @@ class Store:
         Documents sharing a URL but with different `published` dates stay separate (survey editions on one
         landing page). `publisher` may be a name or an existing publisher id. Returns the document id."""
         if url and BAD_URL.match(re.sub(r"[\x00-\x20\x7f-\x9f]", "", str(url))):
-            raise ValueError("url: no javascript:, data: or vbscript: addresses")     # security review 6.12.2026
+            raise UserError("store.url_scheme")     # security review 6.12.2026
         pid = None
         if publisher:
             exists = self.db.execute("SELECT id FROM publisher WHERE id = ?", (publisher,)).fetchone()
@@ -364,7 +378,7 @@ class Store:
         allowed = set(self.columns("document")) - {"id", "url_key", "created_at"}
         unknown = set(fields) - allowed
         if unknown:
-            raise ValueError(f"unknown document fields: {sorted(unknown)}")
+            raise UserError("store.unknown_document_fields", fields=sorted(unknown))
         if row is None:
             data = {"title": title.strip(), "url": url, "url_key": key, "publisher_id": pid, **fields}
             cols = ", ".join(data)
@@ -388,7 +402,7 @@ class Store:
         allowed = set(self.columns("series")) - {"id", "created_at", "publisher_id", "name"}
         unknown = set(fields) - allowed
         if unknown:
-            raise ValueError(f"unknown series fields: {sorted(unknown)}")
+            raise UserError("store.unknown_series_fields", fields=sorted(unknown))
         row = self.db.execute("SELECT * FROM series WHERE id = ?", (sid,)).fetchone()
         if row is None:
             data = {"id": sid, "name": name, "publisher_id": pid, **fields}
@@ -412,15 +426,15 @@ class Store:
         """Insert or update one item. With `origin` (project, source_path, source_key) a re-import updates
         the same row; otherwise an item with the same natural identity is reused. Returns the item id."""
         if kind not in ITEM_KINDS:
-            raise ValueError(f"unknown kind {kind}")
+            raise UserError("store.unknown_kind", kind=kind)
         allowed = set(self.columns(kind)) - {"id", "created_at", "updated_at", "ident"}
         data = {k: v for k, v in fields.items() if v is not None and v != ""}
         unknown = set(data) - allowed
         if unknown:
-            raise ValueError(f"unknown {kind} fields: {sorted(unknown)}")
+            raise UserError("store.unknown_fields", kind=kind, fields=sorted(unknown))
         for req in REQUIRED[kind]:
             if not data.get(req):
-                raise ValueError(f"{kind} needs '{req}'")
+                raise UserError("store.field_required", kind=kind, field=req)
         if kind == "fact" and isinstance(data.get("attributes"), (dict, list)):
             data["attributes"] = json.dumps(data["attributes"], ensure_ascii=False)
         self.warnings = []
@@ -476,7 +490,7 @@ class Store:
         """Apply changed fields; logs tracked fields to the changelog. Returns {field: (old, new)}."""
         row = self.db.execute(f"SELECT * FROM {kind} WHERE id = ?", (item_id,)).fetchone()
         if row is None:
-            raise KeyError(f"{kind} {item_id} not found")
+            raise UserKeyError("store.item_not_found", kind=kind, id=item_id)
         if changes.get("unit"):
             changes = {**changes, "unit": normalise_unit(changes["unit"])}
         if changes.get("geo"):
@@ -500,13 +514,13 @@ class Store:
         known = self.vocab_values()
         for facet, values in facets.items():
             if facet not in ("industry", "topic", "region", "project"):
-                raise ValueError(f"unknown facet {facet}")
+                raise UserError("store.unknown_facet", facet=facet)
             for v in [values] if isinstance(values, str) else (values or []):
                 if not v:
                     continue
                 v = slug(v)
                 if facet != "project" and (facet, v) not in known:
-                    raise ValueError(f"unknown {facet} '{v}' – register it with Store.add_vocab() first")
+                    raise UserError("store.unknown_vocab", facet=facet, value=v)
                 self.db.execute("INSERT OR IGNORE INTO tag(item_kind, item_id, facet, value) VALUES (?,?,?,?)",
                                 (kind, str(item_id), facet, v))
         self._touch(kind, item_id)

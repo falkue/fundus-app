@@ -37,6 +37,8 @@ from pathlib import Path
 from fundus import cloud_crypto as cc
 from fundus import pq_crypto as pq
 from fundus import firebase as fb
+from fundus import i18n
+from fundus.i18n import UserError, UserLookupError, UserPermissionError
 
 # Public Firebase web API key of fundus-review (same as review-app/public/config.js; public by design – it only names the
 # project, access is governed by the security rules).
@@ -58,6 +60,14 @@ ST = "https://firebasestorage.googleapis.com/v0/b/"
 
 class CloudError(RuntimeError):
     pass
+
+
+class CloudUserError(i18n.CodedError, CloudError):
+    """A CloudError with a stable code (0.3.8): the text comes from fundus/locales in the active language."""
+
+    def __init__(self, code: str, **vars):
+        self._init_coded(code, vars)
+        CloudError.__init__(self, self.text())
 
 
 class HttpError(CloudError):
@@ -85,7 +95,7 @@ def http(method: str, url: str, *, body=None, data=None, headers: dict | None = 
                     for chunk in iter(lambda: r.read(1 << 20), b""):
                         n += len(chunk)
                         if max_bytes is not None and n > max_bytes:
-                            raise CloudError(f"Download größer als {max_bytes} Bytes – abgebrochen")
+                            raise CloudUserError("cloud.download_too_large", max_bytes=max_bytes)
                         f.write(chunk)
                 return None
             raw = r.read()
@@ -99,7 +109,7 @@ def http(method: str, url: str, *, body=None, data=None, headers: dict | None = 
         msg = (err.get("message") if isinstance(err, dict) else err) or raw[:300]
         raise HttpError(e.code, str(msg), payload) from None
     except urllib.error.URLError as e:
-        raise CloudError(f"keine Verbindung zu {urllib.parse.urlsplit(url).netloc}: {e.reason}") from None
+        raise CloudUserError("cloud.no_connection", host=urllib.parse.urlsplit(url).netloc, reason=e.reason) from None
     return json.loads(raw) if raw else {}
 
 
@@ -233,7 +243,7 @@ class Session:
                          data=urllib.parse.urlencode({"grant_type": "refresh_token", "refresh_token": self.refresh_token}).encode(),
                          headers={"Content-Type": "application/x-www-form-urlencoded"})
             except HttpError as e:
-                raise CloudError(f"Anmeldung abgelaufen ({e.message}) – bitte neu verbinden") from None
+                raise CloudUserError("cloud.session_expired", message=e.message) from None
             self.id_token, self.exp = r["id_token"], time.time() + int(r.get("expires_in", 3600))
             if r.get("refresh_token") and r["refresh_token"] != self.refresh_token:
                 self.refresh_token = r["refresh_token"]
@@ -353,7 +363,7 @@ def _identity(cdir: Path) -> dict | None:
 def _require(cdir: Path) -> tuple[Session, dict]:
     sess, ident = Session.load(cdir), _identity(cdir)
     if not sess or not ident or ident.get("uid") != sess.uid:
-        raise CloudError("nicht mit Fundus Cloud verbunden – im Portal unter Verwaltung verbinden")
+        raise CloudUserError("cloud.not_connected")
     return sess, ident
 
 
@@ -368,8 +378,7 @@ def _put_account(sess, path: str, data: dict, **kw) -> None:
         sess.put(path, data, **kw)
     except HttpError as e:
         if e.code == 403:
-            raise CloudError("Fundus Cloud hat die Kontodaten abgelehnt (HTTP 403). Meist ist diese Fundus-Installation "
-                             "älter als die Regeln der Cloud – Fundus aktualisieren und erneut verbinden.") from None
+            raise CloudUserError("cloud.account_refused") from None
         raise
 
 
@@ -379,7 +388,7 @@ def connect(cdir, email: str, password: str) -> dict:
     cdir = Path(cdir)
     email = cc.norm_email(email)
     if not password or len(password) < 10:
-        raise ValueError("Passwort: mindestens 10 Zeichen")
+        raise UserError("cloud.password_too_short")
     with _lock(cdir):
         derived = {}
         r = None
@@ -391,7 +400,7 @@ def connect(cdir, email: str, password: str) -> dict:
                 break
             except HttpError as e:
                 if e.message not in ("INVALID_LOGIN_CREDENTIALS", "INVALID_PASSWORD", "EMAIL_NOT_FOUND"):
-                    raise CloudError(f"Anmeldung fehlgeschlagen: {e.message}") from None
+                    raise CloudUserError("cloud.sign_in_failed", message=e.message) from None
         created = False
         if r is None:
             kdf_ver = cc.KDF_CURRENT
@@ -399,8 +408,8 @@ def connect(cdir, email: str, password: str) -> dict:
                 r = _auth("signUp", {"email": email, "password": derived[kdf_ver][0], "returnSecureToken": True})
             except HttpError as e:
                 if e.message == "EMAIL_EXISTS":
-                    raise PermissionError("Für diese E-Mail gibt es schon ein Konto – das Passwort stimmt nicht") from None
-                raise CloudError(f"Registrierung fehlgeschlagen: {e.message}") from None
+                    raise UserPermissionError("cloud.account_exists") from None
+                raise CloudUserError("cloud.sign_up_failed", message=e.message) from None
             created = True
         wrap_key = derived[kdf_ver][1]
         sess = Session.from_auth(cdir, r)
@@ -410,7 +419,7 @@ def connect(cdir, email: str, password: str) -> dict:
         if rec and rec.get("wrapped_pw"):
             ident = cc.unwrap(rec["wrapped_pw"], wrap_key)
             if ident["box_pk"] != rec.get("box_pk") or ident["sign_pk"] != rec.get("sign_pk"):
-                raise CloudError("Kontodaten in der Cloud widersprüchlich (öffentliche Schlüssel passen nicht)")
+                raise CloudUserError("cloud.account_keys_mismatch")
             ident, pq_change = _load_pq(rec, ident, wrap_key, sess.uid)
             if pq_change:
                 # rotate (legacy format 1) or add (account from before 0.3.5): new PQ keys, only format 2 is stored, and
@@ -421,8 +430,7 @@ def connect(cdir, email: str, password: str) -> dict:
                              mask=["kem_pk", "dsa_pk", "pq_binding", "fingerprint_pq", "wrapped_pq_pw", "wrapped_pq"])
                 except HttpError as e:
                     if e.code in (409, 412) or any(w in (e.message or "") for w in ("FAILED_PRECONDITION", "ABORTED")):
-                        raise CloudError("Kontodaten wurden gerade von einer anderen Installation geändert – bitte erneut "
-                                         "verbinden") from None
+                        raise CloudUserError("cloud.account_changed_elsewhere") from None
                     raise
         else:
             ident = cc.new_identity()
@@ -467,7 +475,7 @@ def _load_pq(rec: dict, ident: dict, wrap_key: bytes, uid: str) -> tuple[dict, s
     A record field set to null counts as absent."""
     def check(k: dict) -> dict:
         if k["kem_pk"] != rec.get("kem_pk") or k["dsa_pk"] != rec.get("dsa_pk"):
-            raise CloudError("Kontodaten in der Cloud widersprüchlich (quantensichere Schlüssel passen nicht)")
+            raise CloudUserError("cloud.account_pq_mismatch")
         return k
     if rec.get("wrapped_pq_pw"):
         cur = pq.unwrap_pq_pw(rec["wrapped_pq_pw"], wrap_key, uid)
@@ -556,10 +564,10 @@ def set_contact(cdir, email: str, action: str) -> dict:
     with _db(Path(cdir)) as con:
         row = con.execute("SELECT * FROM contact WHERE email = ?", (email,)).fetchone()
         if not row:
-            raise LookupError(f"kein Kontakt {email}")
+            raise UserLookupError("cloud.no_contact", email=email)
         if action == "confirm":
             if row["key_changed_at"]:
-                raise ValueError("Schlüssel geändert: erst den neuen Schlüssel annehmen und die Wörter neu vergleichen")
+                raise UserError("cloud.key_changed_accept_first")
             con.execute("UPDATE contact SET confirmed_at = ? WHERE email = ?", (_now(), email))
             # packages held because the sender was not confirmed are picked up with the next poll
             con.execute("UPDATE package SET state = 'pending', error = NULL WHERE direction = 'in' AND peer = ? "
@@ -568,7 +576,7 @@ def set_contact(cdir, email: str, action: str) -> dict:
             con.execute("UPDATE contact SET confirmed_at = NULL WHERE email = ?", (email,))
         elif action == "accept_key":
             if not row["key_changed_at"]:
-                raise ValueError("kein geänderter Schlüssel")
+                raise UserError("cloud.no_changed_key")
             con.execute("UPDATE contact SET box_pk = new_box_pk, sign_pk = new_sign_pk, fingerprint = new_fingerprint, "
                         "uid = new_uid, new_box_pk = NULL, new_sign_pk = NULL, new_fingerprint = NULL, new_uid = NULL, "
                         "key_changed_at = NULL, kem_pk = NULL, dsa_pk = NULL, "
@@ -580,7 +588,7 @@ def set_contact(cdir, email: str, action: str) -> dict:
             con.execute("DELETE FROM contact WHERE email = ?", (email,))
             return {"removed": email}
         else:
-            raise ValueError("action: confirm | unconfirm | accept_key | remove")
+            raise UserError("cloud.contact_action")
         return _contact_row(con.execute("SELECT * FROM contact WHERE email = ?", (email,)).fetchone())
 
 
@@ -589,14 +597,14 @@ def _directory(sess: Session, email: str) -> dict | None:
     if not d:
         return None
     if cc.fingerprint(d["box_pk"], d["sign_pk"]) != d.get("fingerprint"):
-        raise CloudError(f"Adressbuch-Eintrag von {email} ist inkonsistent")
+        raise CloudUserError("cloud.directory_inconsistent", email=email)
     if d.get("kem_pk") or d.get("dsa_pk") or d.get("pq_binding"):
         try:
             pq.verify_binding(d["uid"], d)
         except cc.CryptoError as e:
-            raise CloudError(f"Adressbuch-Eintrag von {email}: quantensichere Schlüssel nicht gültig signiert ({e})") from None
+            raise CloudUserError("cloud.directory_pq_unsigned", email=email, error=e) from None
         if pq.fingerprint2(d["box_pk"], d["sign_pk"], d["kem_pk"], d["dsa_pk"]) != d.get("fingerprint_pq"):
-            raise CloudError(f"Adressbuch-Eintrag von {email} ist inkonsistent (Fingerabdruck v2)")
+            raise CloudUserError("cloud.directory_inconsistent_v2", email=email)
     else:
         d = {k: v for k, v in d.items() if k not in ("kem_pk", "dsa_pk", "fingerprint_pq")}
     return d
@@ -676,7 +684,7 @@ def _package():
 def check_share(store, refs: list[str]) -> dict:
     """What would be sent: internal slides with reasons (they need an explicit confirmation)."""
     if not refs:
-        raise ValueError("refs fehlen (project:<p>, set:<p>/<set>, exhibit:<id>)")
+        raise UserError("cloud.refs_missing")
     rep = _package().internal_report(store, refs)
     return {"refs": refs, "internal": rep.get("internal", []), "internal_count": rep.get("count", len(rep.get("internal", [])))}
 
@@ -685,21 +693,20 @@ def _recipients(cdir: Path, sess: "Session", ident: dict, recipients) -> dict:
     """{email: contact row} for every recipient – each must have an account and an unchanged key."""
     emails = list(dict.fromkeys(cc.norm_email(e) for e in recipients or []))
     if not emails:
-        raise ValueError("Empfänger fehlen")
+        raise UserError("cloud.recipients_missing")
     if len(emails) > MAX_RECIPIENTS:
-        raise ValueError(f"höchstens {MAX_RECIPIENTS} Empfänger je Paket")
+        raise UserError("cloud.too_many_recipients", max=MAX_RECIPIENTS)
     to = {}
     for email in emails:
         if email == ident["email"]:
-            raise ValueError("an sich selbst senden geht nicht")
+            raise UserError("cloud.send_to_self")
         d = _directory(sess, email)
         if not d:
-            raise LookupError(f"{email} hat kein Fundus-Cloud-Konto")
+            raise UserLookupError("cloud.no_account", email=email)
         c = _trust(cdir, email, d)
         if c["key_changed_at"]:
-            raise PermissionError(f"Der Schlüssel von {email} hat sich seit dem ersten Kontakt geändert "
-                                  f"(früher: {c['fingerprint']}; jetzt: {c['new_fingerprint']}). Erst telefonisch prüfen und "
-                                  "unter Verwaltung annehmen.")
+            raise UserPermissionError("cloud.key_changed_since_first", email=email, old=c['fingerprint'],
+                                      new=c['new_fingerprint'])
         to[email] = c
     return to
 
@@ -708,7 +715,7 @@ def _encrypt_upload(cdir: Path, sess: "Session", ident: dict, to: dict, pid: str
                     say, kind: str | None = None) -> dict:
     """Encrypt the plain package for every recipient, put the mailbox entry and upload it. Returns package facts."""
     if plain.stat().st_size > MAX_BYTES:
-        raise ValueError(f"Paket zu gross ({plain.stat().st_size // 1_000_000} MB, höchstens {MAX_BYTES // 1_000_000} MB)")
+        raise UserError("cloud.package_too_large", size=plain.stat().st_size // 1_000_000, max=MAX_BYTES // 1_000_000)
     emails = list(to)
     created = datetime.now(timezone.utc).replace(microsecond=0)
     header = {"package_id": pid, "sender_uid": sess.uid, "sender_email": ident["email"], "created": created.isoformat(),
@@ -751,12 +758,12 @@ def share(store, refs: list[str], recipients: list[str], confirm_internal: bool 
     sess, ident = _require(cdir)
     say = progress or (lambda *a: None)
     if not refs:
-        raise ValueError("refs fehlen (project:<p>, set:<p>/<set>, exhibit:<id>)")
+        raise UserError("cloud.refs_missing")
     given = list(dict.fromkeys(cc.norm_email(e) for e in recipients or []))
     if not given:
-        raise ValueError("Empfänger fehlen")
+        raise UserError("cloud.recipients_missing")
     if len(given) > MAX_RECIPIENTS:
-        raise ValueError(f"höchstens {MAX_RECIPIENTS} Empfänger je Paket")
+        raise UserError("cloud.too_many_recipients", max=MAX_RECIPIENTS)
     say("check", 0, 0)
     rep = check_share(store, refs)
     if rep["internal_count"] and not confirm_internal:
@@ -817,41 +824,39 @@ def _receive_one(store, cdir: Path, sess: Session, ident: dict, d: dict) -> dict
     entry = {"package_id": pid, "from": sender}
     dirent = _directory(sess, sender)
     if not dirent or dirent["uid"] != d.get("from_uid"):
-        raise CloudError(f"Absender {sender} steht nicht (mehr) im Adressbuch")
+        raise CloudUserError("cloud.sender_not_in_directory", sender=sender)
     c = _trust(cdir, sender, dirent)
     if c["key_changed_at"]:
         _log(cdir, pid, "in", sender, "held_key", created=_now(), size=d.get("size"),
              error=f"WARNUNG: Schlüssel von {sender} geändert (früher {c['fingerprint']}, jetzt {c['new_fingerprint']})")
-        return {**entry, "state": "held_key", "warning": f"Schlüssel von {sender} hat sich geändert – Paket zurückgehalten",
+        return {**entry, "state": "held_key", "warning": i18n.tr("cloud.key_changed_held", sender=sender),
                 "old_fingerprint": c["fingerprint"], "new_fingerprint": c["new_fingerprint"]}
     sealed = (d.get("sealed") or {}).get(sess.uid)
     if not sealed:
-        raise CloudError("kein Schlüssel für mich im Paket")
+        raise CloudUserError("cloud.no_key_for_me")
     confirmed = bool(c["confirmed_at"])
     if not confirmed:
         size = d.get("size")
         if not isinstance(size, int) or size > UNCONFIRMED_MAX_BYTES:
             return _hold_unconfirmed(cdir, entry, pid, sender, size,
-                                     f"Paket von unbestätigtem Absender {sender} ist größer als "
-                                     f"{UNCONFIRMED_MAX_BYTES // (1024 * 1024)} MB – wird erst nach Bestätigung des Kontakts "
-                                     "abgeholt (Fingerabdruck telefonisch vergleichen)")
+                                     i18n.tr("cloud.unconfirmed_too_large", sender=sender,
+                                             mb=UNCONFIRMED_MAX_BYTES // (1024 * 1024)))
     tmp = cdir / "tmp" / f"in-{pid}"
     tmp.mkdir(parents=True, exist_ok=True)
     try:
         sess.download(d["path"], tmp / "package.bin", max_bytes=None if confirmed else UNCONFIRMED_MAX_BYTES)
         if not confirmed and (tmp / "package.bin").stat().st_size > UNCONFIRMED_MAX_BYTES:
-            raise CloudError(f"Paket von unbestätigtem Absender {sender} ist größer als angegeben – verworfen")
+            raise CloudUserError("cloud.unconfirmed_larger_than_stated", sender=sender)
         hdr = cc.decrypt_file(tmp / "package.bin", tmp / "package.zip", ident, sealed, contact_pub(c))
         if hdr.get("package_id") != pid or hdr.get("sender_uid") != d.get("from_uid") or sess.uid not in hdr.get("recipients", []) \
                 or cc.norm_email(hdr.get("sender_email") or "") != sender:
-            raise cc.CryptoError("Paketkopf passt nicht zum Postfach-Eintrag")
+            raise cc.CryptoUserError("cloud.header_mismatch")
         if hdr.get("kind") == "media":         # a media folder package (fundus.media_share), not slides
             if not confirmed:
                 # media of an unconfirmed sender would land in the Mediathek right away: wait (the package stays in the
                 # mailbox, nothing is filed) until the contact is confirmed in the portal
                 return _hold_unconfirmed(cdir, entry, pid, sender, d.get("size"),
-                                         f"Medienpaket von unbestätigtem Absender {sender} – wird erst nach Bestätigung des "
-                                         "Kontakts übernommen (Fingerabdruck telefonisch vergleichen)", title=hdr.get("title"))
+                                         i18n.tr("cloud.unconfirmed_media", sender=sender), title=hdr.get("title"))
             from fundus import media_share
             r = media_share.receive(store, str(tmp / "package.zip"), sender=sender, sender_fingerprint=c["fingerprint"],
                                     confirmed=confirmed)
@@ -863,7 +868,7 @@ def _receive_one(store, cdir: Path, sess: Session, ident: dict, d: dict) -> dict
              title=hdr.get("title"), slides=hdr.get("slides"), received_id=(r or {}).get("received_id"), error=None)
         return {**entry, "state": "received", "confirmed": confirmed, "fingerprint": c["fingerprint"],
                 "received_id": (r or {}).get("received_id"), "title": hdr.get("title"),
-                **({} if confirmed else {"warning": f"Absender {sender} ist noch nicht bestätigt (Fingerabdruck telefonisch vergleichen)"})}
+                **({} if confirmed else {"warning": i18n.tr("cloud.sender_unconfirmed", sender=sender)})}
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -920,7 +925,7 @@ def poll(store) -> dict:
                     _log(cdir, d["_id"], "out", "[]", "delivered" if done else "expired")
                     out["cleaned"] += 1
                 except CloudError as e:
-                    out["errors"].append({"package_id": d["_id"], "error": f"Aufräumen: {e}"})
+                    out["errors"].append({"package_id": d["_id"], "error": i18n.tr("cloud.cleanup_error", error=e)})
         _meta(cdir, "last_poll", _now())
         _meta(cdir, "last_error", "; ".join(e["error"] for e in out["errors"])[:500])
         return out

@@ -4,6 +4,10 @@
  * Daten: GET /api/reviews[?project] (Selbst-Reviews tragen mode 'self', self {pos, done, notes, last_at}, scope_label),
  * POST /api/reviews {mode:'self', project, slides | set | deck} – liefert das offene des gleichen Umfangs oder legt eines an.
  */
+// i18n: done
+import { t } from '../lib/i18n.js';
+import * as fmt from '../lib/fmt.js';
+
 const arr = (v) => (Array.isArray(v) ? v : []);
 
 async function api(path, body) {
@@ -35,28 +39,28 @@ export function when(ts) {
   if (!ts) return '';
   const d = new Date(`${String(ts).replace(' ', 'T')}Z`);
   if (Number.isNaN(d.getTime())) return '';
-  const hm = d.toLocaleTimeString('de-CH', { hour: '2-digit', minute: '2-digit' });
+  const hm = fmt.timeLocal(d, { hour: '2-digit', minute: '2-digit' });
   const day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
   const diff = Math.round((day(new Date()) - day(d)) / 86400000);
-  if (diff === 0) return `heute ${hm}`;
-  if (diff === 1) return `gestern ${hm}`;
-  return `${d.toLocaleDateString('de-CH', { day: 'numeric', month: 'short' })} ${hm}`;
+  if (diff === 0) return t('common.time.today_at', { time: hm });
+  if (diff === 1) return t('common.time.yesterday_at', { time: hm });
+  return t('heute.self.day_time', { day: fmt.dateLocal(d, { day: 'numeric', month: 'short' }), time: hm });
 }
 
 /** Umfang im Klartext: „Deck ‚03 Marktanalyse‘“, „Foliensatz ‚…‘“ oder „3 markierte Folien“. */
 export function scopeText(r) {
   const l = r.scope_label ?? '';
-  if (r.scope === 'deck') return `Deck „${l}“`;
-  if (r.scope === 'set') return `Foliensatz „${l}“`;
-  return l || `${r.slides} Folien`;
+  if (r.scope === 'deck') return t('heute.self.scope_deck', { label: l });
+  if (r.scope === 'set') return t('heute.self.scope_set', { label: l });
+  return l || t('heute.self.scope_slides', { n: r.slides, count: r.slides });
 }
 
 /** „Folie 7 von 24“ und „Deck „…“ · 6 durchgesehen · 3 Notizen · gestern 17:40“. */
 export function describe(r) {
   const s = r.self ?? {};
   return {
-    at: `Folie ${s.pos || 1} von ${r.slides}`,
-    sub: [scopeText(r), `${s.done ?? 0} durchgesehen`, s.notes ? `${s.notes} ${s.notes === 1 ? 'Notiz' : 'Notizen'}` : null,
+    at: t('heute.self.position', { pos: s.pos || 1, total: r.slides }),
+    sub: [scopeText(r), t('heute.self.reviewed', { n: s.done ?? 0 }), s.notes ? t('common.count.notes', { n: s.notes, count: s.notes }) : null,
       when(s.last_at || r.created_at)].filter(Boolean).join(' · '),
   };
 }

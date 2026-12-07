@@ -10,6 +10,7 @@ import threading
 import time
 from typing import Any
 
+from fundus import i18n
 from fundus import mcp_server as srv
 
 from fundus.modules import Module, Route
@@ -24,11 +25,11 @@ def cloud_tool(st: Store, action: str = "status", refs: list[str] | None = None,
     if action == "status":
         return cloud.status(cdir)
     if action == "inbox":
-        polled = cloud.poll(st) if cloud.connected(cdir) else {"skipped": "nicht verbunden"}
+        polled = cloud.poll(st) if cloud.connected(cdir) else {"skipped": i18n.tr("mod_cloud.not_connected")}
         return {"poll": polled, **cloud.inbox(cdir, 50)}
     if action == "share":
         return cloud.share(st, refs or [], recipients or [], confirm_internal=bool(confirm_internal), actor=srv._actor())
-    raise ValueError("action: status | share | inbox")
+    raise i18n.UserError("mod_cloud.cloud_action")
 
 
 def fundus_cloud(action: str = "status", refs: list[str] | None = None, recipients: list[str] | None = None,
@@ -56,7 +57,7 @@ def _team_of(st: Store, project: str | None) -> str:
     from fundus import team_db
     t = team_db.team_for_project(st, project) if project else None
     if not t:
-        raise LookupError(f"Projekt {project} wird nicht gemeinsam bearbeitet")
+        raise i18n.UserLookupError("mod_cloud.project_not_shared", project=project)
     return t["id"]
 
 
@@ -102,8 +103,7 @@ def team_tool(st: Store, action: str = "status", project: str | None = None, ref
         return {"results": results}
     if action == "media_sync":
         return team_media.sync(st, team or (_team_of(st, project) if project else None), actor=actor)
-    raise ValueError("action: status | invitations | create | invite | accept | decline | members | checkout | "
-                     "checkin | release | release_expired | sync | remove_member | media_folders | media_share | media_sync")
+    raise i18n.UserError("mod_cloud.team_action")
 
 
 def fundus_team(action: str = "status", project: str | None = None, refs: list[str] | None = None,
@@ -156,28 +156,28 @@ async def team_api(request):
             if sub == "members":
                 team_id = request.query_params.get("team")
                 if not team_id:
-                    return srv._api_response(request, {"error": "team fehlt"}, 400)
+                    return srv._api_fail(request, "mod_cloud.team_missing", 400)
                 return await run(lambda st: team_tool(st, "members", team=team_id))
             if sub == "events":
                 team_id = request.query_params.get("team")
                 if not team_id:
-                    return srv._api_response(request, {"error": "team fehlt"}, 400)
+                    return srv._api_fail(request, "mod_cloud.team_missing", 400)
                 try:
                     limit = int(request.query_params.get("limit", "100"))
                 except ValueError:
-                    return srv._api_response(request, {"error": "limit: Zahl"}, 400)
+                    return srv._api_fail(request, "mod_cloud.limit_number", 400)
                 return await run(lambda st: {"events": team_db.events(st, team_id, limit=limit)})
             if sub == "media_folders":
                 return await run(lambda st: team_tool(st, "media_folders",
                                                       team=request.query_params.get("team") or None))
-            return srv._api_response(request, {"error": "not found"}, 404)
+            return srv._api_fail(request, "mod_cloud.not_found", 404)
         body, err = await srv._json_body(request)
         if err:
             return err
         if sub == "create":
             emails = body.get("emails") or []
             if not isinstance(emails, list):
-                return srv._api_response(request, {"error": "emails: Liste"}, 400)
+                return srv._api_fail(request, "mod_cloud.emails_list", 400)
             return await run(lambda st: team_tool(st, "create", project=str(body.get("project") or ""),
                                                   emails=[str(e) for e in emails],
                                                   confirm=bool(body.get("confirm_internal"))))
@@ -189,19 +189,19 @@ async def team_api(request):
         if sub == "invite":
             emails = body.get("emails") or []
             if not isinstance(emails, list):
-                return srv._api_response(request, {"error": "emails: Liste"}, 400)
+                return srv._api_fail(request, "mod_cloud.emails_list", 400)
             return await run(lambda st: team_tool(st, "invite", team=str(body.get("team") or "") or None,
                                                   emails=[str(e) for e in emails]))
         if sub in ("checkout", "checkin", "release"):
             refs = body.get("refs")
             if not isinstance(refs, list) or not refs:
-                return srv._api_response(request, {"error": "refs: Liste"}, 400)
+                return srv._api_fail(request, "mod_cloud.refs_list", 400)
             fn = {"checkout": tm.checkout, "checkin": tm.checkin, "release": tm.release}[sub]
             return await run(lambda st: {"results": [fn(st, str(r)) for r in refs]})
         if sub == "release_expired":
             refs = body.get("refs")
             if refs is not None and not isinstance(refs, list):
-                return srv._api_response(request, {"error": "refs: Liste"}, 400)
+                return srv._api_fail(request, "mod_cloud.refs_list", 400)
             return await run(lambda st: team_tool(st, "release_expired", team=str(body.get("team") or "") or None,
                                                   refs=[str(r) for r in refs] if refs else None,
                                                   confirm=bool(body.get("confirm"))))
@@ -213,17 +213,16 @@ async def team_api(request):
             return await run(lambda st: team_tool(st, "sync", team=str(body.get("team") or "") or None))
         if sub == "media_share":
             if body.get("folder") is None:
-                return srv._api_response(request, {"error": "folder fehlt"}, 400)
+                return srv._api_fail(request, "mod_cloud.folder_missing", 400)
             return await run(lambda st: team_tool(st, "media_share", team=str(body.get("team") or "") or None,
                                                   project=body.get("project"), refs=[str(body["folder"])]))
         if sub == "media_sync":
             return await run(lambda st: team_tool(st, "media_sync", team=str(body.get("team") or "") or None))
-        return srv._api_response(request, {"error": "not found"}, 404)
+        return srv._api_fail(request, "mod_cloud.not_found", 404)
     except tm.LockedByTeam as e:
-        return srv._api_response(request, {"error": str(e), "status": "locked_by_team",
-                                           "by": e.email, "since": e.since}, 409)
+        return srv._api_error(request, e, 409, status="locked_by_team", by=e.email, since=e.since)
     except tm.TeamError as e:
-        return srv._api_response(request, {"error": str(e)}, 400)
+        return srv._api_error(request, e, 400)
 
 
 # ---------------------------------------------------------------- Fundus Cloud REST (fundus/cloud.py, fundus/package.py)
@@ -241,16 +240,17 @@ def _cloud_call(request, fn, *a, **kw):
     try:
         return srv._api_response(request, fn(*a, **kw))
     except PermissionError as e:
-        return srv._api_response(request, {"error": str(e)}, 403)
+        return srv._api_error(request, e, 403)
     except LookupError as e:
-        return srv._api_response(request, {"error": str(e.args[0]) if e.args else "not found"}, 404)
+        return srv._api_error(request, e, 404)
     except (ValueError, TypeError, cc.CryptoError, sqlite3.Error) as e:
-        return srv._api_response(request, {"error": str(e.args[0]) if e.args else str(e)}, 400)
+        return srv._api_error(request, e, 400)
     except ImportError as e:
-        return srv._api_response(request, {"error": "Folienpakete (fundus/package.py) sind in diesem Fundus noch nicht installiert"
-                                            + (f" ({e.name})" if getattr(e, "name", None) else "")}, 501)
+        if getattr(e, "name", None):
+            return srv._api_fail(request, "mod_cloud.packages_missing_name", 501, name=e.name)
+        return srv._api_fail(request, "mod_cloud.packages_missing", 501)
     except cloud.CloudError as e:
-        return srv._api_response(request, {"error": str(e)}, 502)
+        return srv._api_error(request, e, 502)
 
 
 def _cloud_store_call(fn):
@@ -262,7 +262,12 @@ def _cloud_store_call(fn):
         st.close()
 
 
-def _cloud_share_job(job: dict, refs, recipients, confirm_internal: bool) -> None:
+def _cloud_share_job(job: dict, refs, recipients, confirm_internal: bool, lang: str | None = None) -> None:
+    with i18n.use_lang(lang):           # the language of the portal request that started the job (texts only)
+        _cloud_share_job_run(job, refs, recipients, confirm_internal)
+
+
+def _cloud_share_job_run(job: dict, refs, recipients, confirm_internal: bool) -> None:
     from fundus import cloud
 
     def progress(phase, done, total):
@@ -296,9 +301,9 @@ async def cloud_api(request):
         if sub == "share":
             job = _cloud_jobs.get(request.query_params.get("job") or "")
             if not job:
-                return srv._api_response(request, {"error": "kein solcher Auftrag"}, 404)
+                return srv._api_fail(request, "mod_cloud.no_such_job", 404)
             return srv._api_response(request, job)
-        return srv._api_response(request, {"error": "not found"}, 404)
+        return srv._api_fail(request, "mod_cloud.not_found", 404)
     body, err = await srv._json_body(request)
     if err:
         return err
@@ -313,7 +318,7 @@ async def cloud_api(request):
     if sub == "lookup":
         emails = body.get("emails") or []
         if not isinstance(emails, list):
-            return srv._api_response(request, {"error": "emails: Liste"}, 400)
+            return srv._api_fail(request, "mod_cloud.emails_list", 400)
         return await run_in_threadpool(_cloud_call, request, cloud.lookup, cdir, [str(e) for e in emails][:50])
     if sub == "poll":
         return await run_in_threadpool(_cloud_call, request, _cloud_store_call, cloud.poll)
@@ -322,15 +327,16 @@ async def cloud_api(request):
         if body.get("action") == "check":
             return await run_in_threadpool(_cloud_call, request, _cloud_store_call, lambda st: cloud.check_share(st, refs))
         if body.get("action") != "start":
-            return srv._api_response(request, {"error": "action: check | start"}, 400)
+            return srv._api_fail(request, "mod_cloud.share_action", 400)
         for k in [k for k, j in _cloud_jobs.items() if j.get("finished") and time.time() - j["finished"] > 3600]:
             _cloud_jobs.pop(k, None)
         jid = hashlib.sha1(f"{time.time()}{refs}".encode()).hexdigest()[:12]
         job = _cloud_jobs[jid] = {"job": jid, "state": "running", "phase": "start", "done": 0, "total": 0, "started": time.time()}
         threading.Thread(target=_cloud_share_job, name=f"cloud-share-{jid}", daemon=True,
-                         args=(job, refs, [str(e) for e in (body.get("recipients") or [])], bool(body.get("confirm_internal")))).start()
+                         args=(job, refs, [str(e) for e in (body.get("recipients") or [])], bool(body.get("confirm_internal")),
+                               i18n.request_lang())).start()
         return srv._api_response(request, job)
-    return srv._api_response(request, {"error": "not found"}, 404)
+    return srv._api_fail(request, "mod_cloud.not_found", 404)
 
 
 async def received_api(request):
@@ -368,12 +374,11 @@ async def received_api(request):
     if a == "reject":
         return srv._api_call(request, lambda st: pk.reject(st, rid, actor="portal"))
     if a == "install_skill":   # security review 6.12.2026: the skill contains scripts that run later – terminal only
-        return srv._api_response(request, {"error": "install_skill_terminal_only", "message":
-            f"Ein Skill enthält Skripte, die später ausgeführt werden. Bitte im Terminal prüfen und installieren: "
-            f"fundus package install-skill {rid}"}, 403)
+        return srv._api_response(request, {"error": "install_skill_terminal_only",
+                                           "message": i18n.tr("mod_cloud.install_skill_terminal_only", rid=rid)}, 403)
     if a == "plan":
         return srv._api_call(request, pk.plan, rid)
-    return srv._api_response(request, {"error": "action: accept | reject | install_skill | plan"}, 400)
+    return srv._api_fail(request, "mod_cloud.received_action", 400)
 
 
 async def sent_api(request):

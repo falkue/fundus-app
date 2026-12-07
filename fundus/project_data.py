@@ -20,6 +20,7 @@ from __future__ import annotations
 import json
 from datetime import datetime
 
+from fundus.i18n import UserError, UserLookupError
 from fundus.store import Store, slug as _slug
 
 TRASH = "_trash"
@@ -28,14 +29,14 @@ TRASH = "_trash"
 def _project(project) -> str:
     p = _slug(str(project or ""))
     if not p or p in (TRASH, "trash"):
-        raise ValueError("project: give a project slug, e.g. 'acme-dealerships'")
+        raise UserError("project_data.project_needed")
     return p
 
 
 def _folder(folder) -> str | None:
     f = " ".join(str(folder).split()) if folder not in (None, "") else ""
     if len(f) > 120:
-        raise ValueError("folder: at most 120 characters")
+        raise UserError("project_data.folder_too_long")
     return f or None
 
 
@@ -54,7 +55,7 @@ def assign(store: Store, dataset_ref, project, folder=None, position: int | None
     from fundus import datasets as ds
     d = ds._row(store, dataset_ref)
     if d["removed_at"]:
-        raise ValueError(f"dataset:{d['id']} is deleted (restore it first)")
+        raise UserError("project_data.dataset_deleted", id=d['id'])
     p, f = _project(project), _folder(folder)
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     with store.batch(actor):
@@ -94,7 +95,7 @@ def unassign(store: Store, dataset_ref, project, actor: str = "cli") -> dict:
     with store.batch(actor):
         n = store.db.execute("DELETE FROM project_dataset WHERE project = ? AND dataset_id = ?", (p, d["id"])).rowcount
         if not n:
-            raise LookupError(f"dataset:{d['id']} is not assigned to project '{p}'")
+            raise UserLookupError("project_data.not_assigned", id=d['id'], project=p)
         store.log("dataset", d["id"], "unassign", {"project": p})
     return {"dataset": d["id"], "ref": f"dataset:{d['id']}", "project": p, "unassigned": True}
 

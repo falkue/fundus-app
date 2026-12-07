@@ -22,6 +22,7 @@ from collections import Counter, defaultdict
 from datetime import datetime
 
 from fundus import cleanup
+from fundus.i18n import UserError
 from fundus.store import Store
 from fundus.units import normalise_unit
 
@@ -238,7 +239,7 @@ def decide(store: Store, decisions: list[dict], actor: str = "cli:tidy") -> dict
     """Apply Claude's decisions (one run per call, undoable). Each: {id, action, keep?, why}. 'why' is kept in the run."""
     bad = [d for d in decisions if d.get("action") not in DECISIONS or "id" not in d]
     if bad:
-        raise ValueError(f"each decision needs id and action ({' | '.join(DECISIONS)}): {bad[:3]}")
+        raise UserError("tidy.decision_format", actions=' | '.join(DECISIONS), bad=bad[:3])
     by = defaultdict(list)
     for d in decisions:
         by[(d["action"], str(d.get("keep") or ""))].append(d)
