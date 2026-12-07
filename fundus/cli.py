@@ -593,6 +593,68 @@ def _redirect_output(log_file: str | None) -> None:
     sys.stdout = sys.stderr = f
 
 
+def _auto_restart_mode() -> str:
+    """The service that runs the server on this machine (for `fundus update install` from a terminal)."""
+    import os
+    import shutil
+    import subprocess
+    if sys.platform.startswith("linux") and shutil.which("systemctl"):
+        from fundus import updater
+        r = subprocess.run(["systemctl", "--user", "is-active", updater.service_unit()], capture_output=True, text=True)
+        return "systemd" if r.stdout.strip() == "active" else "none"
+    if sys.platform == "darwin":
+        r = subprocess.run(["launchctl", "print", f"gui/{os.getuid()}/org.fundus.serve"], capture_output=True)
+        return "launchd" if r.returncode == 0 else "none"
+    if sys.platform == "win32":
+        r = subprocess.run(["schtasks", "/Query", "/TN", "Fundus"], capture_output=True)
+        return "schtasks" if r.returncode == 0 else "none"
+    return "none"
+
+
+def cmd_update(a) -> int:
+    """fundus update check | status | install – see fundus/updater.py."""
+    from fundus import config, i18n, updater
+    data_dir = Path(a.data_dir) if a.data_dir else None
+    if a.update_cmd == "check":
+        st = updater.check(data_dir)
+        if a.json:
+            _print(st)
+        elif st.get("error"):
+            print(i18n.tr(st["error"]), file=sys.stderr)
+            return 1
+        elif st.get("available"):
+            print(f"Fundus {st['latest']} available (installed {st['installed']}) – {st['source']}")
+            for c in st.get("blocked") or []:
+                print(f"  {i18n.tr(c)}")
+        else:
+            print(f"Fundus {st['installed']} is up to date ({st.get('source') or '-'})")
+        return 0
+    if a.update_cmd == "status":
+        _print(updater.state(data_dir))
+        return 0
+    tag = a.to
+    if not tag:
+        st = updater.check(data_dir)
+        if not st.get("available"):
+            print(f"Fundus {st.get('installed')} is up to date", file=sys.stderr)
+            return 0
+        tag = st["tag"]
+    if not a.yes:
+        if not sys.stdin.isatty() or input(f"install {tag}? [y/N] ").strip().lower() not in ("y", "yes", "j", "ja"):
+            print("cancelled", file=sys.stderr)
+            return 1
+    mode = _auto_restart_mode() if a.restart == "auto" else a.restart
+    health = a.health_url or (updater.local_url(config.server_host(), config.server_port()) if mode != "none" else None)
+    try:
+        inst = updater.Installer(tag, a.db or str(DEFAULT_DB), data_dir or config.data_dir(), restart=mode, health_url=health)
+        res = inst.run()
+    except i18n.UserError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    _print(res)
+    return 0 if res.get("state") in ("done", "restart_needed") else 1
+
+
 def cmd_platform(a) -> int:
     """serve, render, service, scheduler: the commands that make Fundus run on Linux, macOS and Windows."""
     if a.cmd == "serve":
@@ -1353,6 +1415,16 @@ def main(argv=None) -> int:
     p.add_argument("--port", type=int, help="install: port of the server")
     p.add_argument("--with-review-sync", action="store_true", help="Linux: also the Fundus Review sync service (E4)")
 
+    p = sub.add_parser("update", help="new Fundus releases from the git remote: check | status | install (the portal does the same)")
+    p.add_argument("update_cmd", choices=("check", "status", "install"))
+    p.add_argument("--to", help="install: the release tag, e.g. v0.3.8.3 (default: the newest tag the check found)")
+    p.add_argument("--yes", action="store_true", help="install: no question")
+    p.add_argument("--restart", choices=("auto", "systemd", "launchd", "schtasks", "none"), default="auto",
+                   help="install: how to restart the server afterwards (auto: the installed service of this machine)")
+    p.add_argument("--health-url", help="install: base URL of the server to check after the restart")
+    p.add_argument("--data-dir", help="install: data directory (default: the configured one)")
+    p.add_argument("--json", action="store_true", help="check/status: the answer as JSON")
+
     p = sub.add_parser("scheduler", help="the in-process job scheduler: status (jobs, next and last runs) | run JOB now")
     p.add_argument("sched_cmd", choices=("status", "run"))
     p.add_argument("job", nargs="?", help="run: import | cleanup | embed | snapshot")
@@ -1401,6 +1473,8 @@ def main(argv=None) -> int:
         return cmd_db(a)
     if a.cmd in ("serve", "render", "service", "scheduler"):   # no Store here: they open their own (or none)
         return cmd_platform(a)
+    if a.cmd == "update":   # updates from the git remote (0.3.8.3): no Store, the updater reads the database only
+        return cmd_update(a)
     if a.cmd in ("llm", "vertex"):   # checks of the optional services: no Store (they never write to the archive)
         if a.cmd == "llm":
             from fundus import llm

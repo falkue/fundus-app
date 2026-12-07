@@ -3,6 +3,22 @@
 What changed in each public release of Fundus. Updating an existing installation: AGENTS.md, section 10 (back up,
 `git pull`, `pip install -e ".[render]"`, run `fundus stats` once – migrations are additive and automatic).
 
+## 0.3.8.3 – 7 December 2026
+
+### Updates from the portal
+- Once a day the server asks the installation's git remote (`origin`) for release tags. A newer version shows up under
+  Settings → System with its release notes, and as a dot on the gear in the sidebar.
+- **Install** runs a separate updater process: lock → preconditions (git checkout, no changed tracked files,
+  fast-forward only, waits for running Gemini reviews) → database backup → `git merge --ff-only` → `pip install -e` →
+  migrations → restart of the service (systemd, launchd or Task Scheduler) → health check. If a step fails after the
+  checkout, the code goes back to the previous commit.
+- The server installs only the version its own check found; the browser chooses no tag or URL. Installing works only
+  from the portal page (Origin header required).
+- Two switches under Settings → General: daily check and install from the portal (both on; `FUNDUS_UPDATE_CHECK`,
+  `FUNDUS_UPDATE_INSTALL`). Command line: `fundus update check|status|install`.
+- Installed without a service (`fundus serve` in a terminal)? The update is installed and the portal asks you to
+  restart Fundus.
+
 ## 0.3.8.2 – 7 December 2026
 
 ### Portal in German and British English (0.3.8)

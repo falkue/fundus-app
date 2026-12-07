@@ -109,4 +109,5 @@ export default {
   'nav.update.later': 'Später',
   'nav.update.new_version': 'Es gibt eine neue Version des Portals.',
   'nav.update.data_changed': 'In Fundus hat sich etwas geändert.',
+  'nav.admin.update_title': 'Verwaltung – Fundus {version} ist verfügbar',
 };

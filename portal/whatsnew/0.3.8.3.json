@@ -1,0 +1,45 @@
+{
+  "version": "0.3.8.3",
+  "welcome": {
+    "title": {
+      "de": "Fundus 0.3.8.3 ist da",
+      "en": "Fundus 0.3.8.3 is here"
+    },
+    "text": {
+      "de": "Fundus hält sich jetzt selbst aktuell: Neue Versionen erscheinen im Portal und lassen sich mit einem Klick installieren.",
+      "en": "Fundus now keeps itself up to date: new versions appear in the portal and install with one click."
+    }
+  },
+  "features": [
+    {
+      "de": "Tägliche Suche nach neuen Versionen",
+      "en": "Daily check for new versions"
+    },
+    {
+      "de": "Installieren mit einem Klick, mit Sicherung und Rückweg",
+      "en": "One-click install with backup and rollback"
+    },
+    {
+      "de": "Punkt am Zahnrad, sobald ein Update bereitliegt",
+      "en": "A dot on the gear when an update is ready"
+    }
+  ],
+  "steps": [
+    {
+      "route": "#verwaltung?t=system",
+      "target": ".ad-update",
+      "side": "bottom",
+      "title": {
+        "de": "Updates aus dem Portal",
+        "en": "Updates from the portal"
+      },
+      "text": {
+        "de": "Fundus fragt einmal am Tag das Git-Repository nach einer neuen Version. Liegt eine bereit, steht hier, was neu ist, und <b>Installieren</b> spielt sie ein: Datenbank sichern, Version holen, installieren, neu starten. Geht etwas schief, kehrt Fundus zur alten Version zurück.",
+        "en": "Once a day Fundus asks the git repository for a new version. When one is ready, this card shows what is new, and <b>Install</b> puts it in place: back up the database, fetch, install, restart. If something goes wrong, Fundus returns to the previous version."
+      },
+      "fallback": {
+        "target": "#nav-admin"
+      }
+    }
+  ]
+}

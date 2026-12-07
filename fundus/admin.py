@@ -75,6 +75,8 @@ GROUPS = [
         _field("module_media", "select", options=_MODULE_OPTIONS, help=True),
         _field("module_cloud", "select", options=_MODULE_OPTIONS, help=True),
         _field("module_app", "select", options=_MODULE_OPTIONS, help=True),
+        _field("update_check", "bool", help=True),
+        _field("update_install", "bool", help=True),
     ]),
     _group("llm", [
         _field("llm_enabled", "bool", help=True),
@@ -104,7 +106,8 @@ GROUPS = [
     ]),
 ]
 FIELDS = {f["key"]: f for g in GROUPS for f in g["fields"]}
-GENERAL_ENV = {"site_label": ("FUNDUS_SITE_LABEL",), "public_url": ("FUNDUS_PUBLIC_URL",)}
+GENERAL_ENV = {"site_label": ("FUNDUS_SITE_LABEL",), "public_url": ("FUNDUS_PUBLIC_URL",),
+               "update_check": ("FUNDUS_UPDATE_CHECK",), "update_install": ("FUNDUS_UPDATE_INSTALL",)}
 MODULE_KEYS = ("module_research", "module_media", "module_cloud", "module_app")
 GEMINI_KEYS = {k for k in FIELDS if k.startswith("vertex_")}
 
@@ -116,6 +119,8 @@ def _envs(key: str) -> tuple:
 def _default(key: str):
     if key in MODULE_KEYS:
         return "auto"
+    if key in ("update_check", "update_install"):
+        return True
     if key in config.LLM_DEFAULTS:
         return config.LLM_DEFAULTS[key]
     if key in config.VERTEX_DEFAULTS:

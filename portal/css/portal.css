@@ -1925,3 +1925,15 @@ button.fg-lock-badge:focus-visible { outline: 2px solid var(--color-focus, var(-
 .lang-toggle button:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; }
 .lang-toggle__select { flex: 1; min-width: 0; font: inherit; font-size: 11px; height: 24px; border: 0; border-radius: 5px; background: var(--color-surface); color: var(--color-text); }
 .small, .muted, p, .alert, .lede { hyphens: auto; -webkit-hyphens: auto; }
+
+/* Verwaltung → System: Aktualisierung (0.3.8.3, views/update-ui.js) */
+.ad-update { margin-bottom: var(--space-4); }
+.ad-update .alert { flex-direction: column; gap: var(--space-1); margin-top: var(--space-3); }
+.ad-update .alert--ok { background: var(--state-ok-bg); color: var(--state-ok-text); }
+.ad-update__offer { margin-top: var(--space-3); display: grid; gap: var(--space-2); justify-items: start; }
+.ad-update__offer details { width: 100%; }
+.ad-update__notes { white-space: pre-wrap; max-height: 18rem; overflow: auto; font-size: var(--text-sm, 13px); background: var(--color-selected); padding: var(--space-3); border-radius: var(--radius-md); margin: var(--space-2) 0 0; }
+.ad-update__steps { list-style: none; padding: 0; margin: var(--space-2) 0 0; display: grid; gap: var(--space-1); }
+.ad-update__blocked { margin: 0; padding-inline-start: var(--space-4); color: var(--state-warn-text); }
+.sidebar__gear.has-update { position: relative; }
+.sidebar__gear.has-update::after { content: ""; position: absolute; inset-block-start: 3px; inset-inline-end: 3px; width: 7px; height: 7px; border-radius: 50%; background: var(--color-accent); box-shadow: 0 0 0 2px var(--color-bg, #fff); }

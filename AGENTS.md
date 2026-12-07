@@ -621,6 +621,11 @@ When rows 1–7 pass, ask the two optional-services questions (section 6.1) – 
 When the user asks to update Fundus (or you find an existing clone with a `data/` directory), do **not** reinstall –
 update in place. The archive stays where it is; schema migrations are additive and run automatically.
 
+**Since 0.3.8.3 the portal does this itself:** Settings → System shows a new version and installs it with one click
+(backup, pull, reinstall, restart, health check, rollback on failure). Prefer that, or run the same from a terminal:
+`<fundus> update check` and `<fundus> update install`. The manual steps below remain for installations from before
+0.3.8.3 and for clones with local changes (the updater refuses those).
+
 1. **Back up first:** `<fundus> snapshot` (a consistent copy of the database; it prints the path).
 2. **Stop the server** (Ctrl+C, or the autostart: Linux `systemctl --user stop fundus-mcp`, macOS
    `launchctl bootout gui/$(id -u)/org.fundus.serve`, Windows `Stop-ScheduledTask -TaskName Fundus`).

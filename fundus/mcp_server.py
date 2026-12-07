@@ -2091,6 +2091,9 @@ async def admin_api(request):
         if sub == "devices":
             from fundus import devices
             return await run_in_threadpool(_api_call, request, lambda st: {"items": devices.listing(st)})
+        if sub == "update":
+            from fundus import updater
+            return _api_response(request, updater.render(await run_in_threadpool(updater.state)))
         if sub == "logs":
             qp = request.query_params
             try:
@@ -2110,6 +2113,8 @@ async def admin_api(request):
             return await run_in_threadpool(_api_call, request, lambda st: admin.save(changes, st))
         if sub == "devices":
             return await run_in_threadpool(_api_call, request, lambda st: _admin_devices(st, body, request))
+        if sub == "update":
+            return await _admin_update(request, body)
         if sub == "test/llm":
             return _api_response(request, await run_in_threadpool(admin.test_llm, draft, bool(body.get("vision"))))
         if sub == "test/gemini":
@@ -2117,6 +2122,29 @@ async def admin_api(request):
     except ValueError as e:
         return _api_error(request, e, 400)
     return _api_fail(request, "api.not_found", 404)
+
+
+async def _admin_update(request, body: dict):
+    """POST /api/admin/update {"action": "check"} – ask the git remote now · {"action": "install", "version": "0.3.8.3"}
+    – start the updater for exactly the version the server's own check offers (fundus/updater.py). Install only from the
+    portal page in a browser (Origin header required, like unlocking); the client chooses no tag, URL or path."""
+    from starlette.concurrency import run_in_threadpool
+    from fundus import updater
+    action = body.get("action")
+    if action == "check":
+        await run_in_threadpool(updater.check_throttled)
+        return _api_response(request, updater.render(await run_in_threadpool(updater.state)))
+    if action == "install":
+        if request.headers.get("origin") is None:
+            return _api_fail(request, "api.update_portal_only", 403)
+        if not updater.setting_on("update_install", "FUNDUS_UPDATE_INSTALL"):
+            return _api_fail(request, "update.install_off", 403)
+        host, port = _SERVER_ADDR
+        res = await run_in_threadpool(updater.start_install, str(body.get("version") or ""), _db_path,
+                                      updater.local_url(host, port))
+        log.warning("update to %s started from the portal (restart: %s)", res["target"], res["restart_mode"])
+        return _api_response(request, res)
+    return _api_fail(request, "api.update_bad_action", 400)
 
 
 def _admin_devices(st, body: dict, request) -> dict:
@@ -2144,7 +2172,9 @@ async def health_api(request):
     from starlette.concurrency import run_in_threadpool
     from fundus import health
     force = request.query_params.get("refresh") in ("1", "true")
-    return await run_in_threadpool(_api_call, request, lambda st: {**health.health(st, force=force), "version": _fundus_version()})
+    from fundus import updater
+    return await run_in_threadpool(_api_call, request, lambda st: {**health.health(st, force=force), "version": _fundus_version(),
+                                                                   "update": updater.offer()})
 
 
 PORTAL_VIEW = re.compile(r"^[a-z][a-z0-9_-]{0,39}$")
@@ -3005,6 +3035,7 @@ def transport_security(host: str = HOST, port: int = PORT, probe_tailscale: bool
 # after 90 s). Now: wait for the address before binding, a bounded graceful shutdown, a clean exit.
 GRACEFUL_SECONDS = float(os.environ.get("FUNDUS_GRACEFUL_SECONDS", "5"))
 _stopping = threading.Event()
+_SERVER_ADDR: tuple = ("127.0.0.1", 8010)     # bind address of the running server (main), for the updater's health check
 
 
 def wait_for_address(host: str, port: int, timeout: float = 120.0, step: float = 2.0) -> bool:
@@ -3165,8 +3196,12 @@ def main(argv=None) -> None:
     on, why = scheduler.enabled({"on": True, "off": False}.get(a.scheduler))
     sched = scheduler.start(_db_path) if on else None
     print(f"fundus: {url}/portal/ - scheduler {'on' if on else 'off'} ({why})", flush=True)
-    global _IN_SERVER
+    global _IN_SERVER, _SERVER_ADDR
     _IN_SERVER = True
+    _SERVER_ADDR = (a.host, a.port)
+    if os.environ.get("FUNDUS_UPDATE_THREAD", "1") == "1":     # daily look for a new release (0.3.8.3, fundus/updater.py)
+        from fundus import updater
+        threading.Thread(target=updater.daily_loop, args=(_stopping,), daemon=True, name="update-check").start()
     if os.environ.get("FUNDUS_GEMINI_RESUME", "1") == "1":
         from fundus import gemini as gm
         t = threading.Timer(5, gm.resume, args=(_db_path,))   # Gemini checks interrupted by a restart

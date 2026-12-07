@@ -456,6 +456,10 @@ async function checkHealth() {
       setStatus(sst === 'down' ? 'crit' : 'warn', h.search.last_fallback?.label || h.search.label || t('nav.health.degraded'));
       document.getElementById('sidebar-status').title = t('nav.health.fallbacks', { fallbacks: h.search.fallbacks ?? 0, searches: h.search.searches ?? 0, hours: h.search.hours ?? 24 });
     }
+    // neue Fundus-Version (0.3.8.3, fundus/updater.py): Punkt am Zahnrad, Titel nennt die Version
+    const gear = document.getElementById('nav-admin');
+    gear?.classList.toggle('has-update', Boolean(h.update?.latest));
+    if (gear) gear.title = h.update?.latest ? t('nav.admin.update_title', { version: h.update.latest }) : t('nav.admin.title');
     return h.version ?? null;
   } catch { return null; /* Server kurz weg */ }
 }

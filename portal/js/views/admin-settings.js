@@ -11,6 +11,7 @@
 import { t } from '../lib/i18n.js';
 import { el, card, badge, emptyNote, confirmDialog } from '../lib/dom.js';
 import * as fmt from '../lib/fmt.js';
+import { updateCard } from './update-ui.js';
 
 async function api(path, body) {
   const r = await fetch(`/api/admin/${path}`, body === undefined ? { cache: 'no-store' }
@@ -231,8 +232,9 @@ function testPanel(groupId, draft, onServed) {
 // ---------------------------------------------------------------- System
 export function renderSystem(root, ctx) {
   let alive = true;
+  const upd = updateCard(ctx);           // Aktualisierung (0.3.8.3): eigene Karte, fragt selbst nach
   const box = el('div', el('p.small.muted', t('admin.system.loading')));
-  root.append(box);
+  root.append(upd.el, box);
   (async () => {
     try {
       const s = await api('system');
@@ -284,5 +286,5 @@ export function renderSystem(root, ctx) {
               : emptyNote(logsD ? t('admin.system.no_warnings') : t('admin.system.logs_failed')))));
     } catch (e) { box.replaceChildren(el('div.alert.alert--error', t('admin.system.load_failed', { msg: e.message }))); }
   })();
-  return () => { alive = false; };
+  return () => { alive = false; upd.stop(); };
 }
